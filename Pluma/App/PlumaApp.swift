@@ -32,8 +32,9 @@ struct PlumaApp: App {
         // else: drop only our entry (never the user's other remaps) and clear a
         // Caps Lock the crash may have stranded on. The expander re-applies
         // moments later if the feature is still enabled.
-        if !Self.isRunningTests, CapsLockHIDRemap.isOurMappingPresent() {
-            try? CapsLockHIDRemap.clearOurMapping()
+        // The same read also collapses a mapping table an earlier build bloated
+        // with duplicates (see `CapsLockHIDRemap.table(fromDump:)`).
+        if !Self.isRunningTests, CapsLockHIDRemap.recoverAtLaunch() {
             CapsLockState.turnOff()
         }
 

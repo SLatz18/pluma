@@ -14,11 +14,14 @@ enum CapsLockHIDRemap {
     static let f18Usage: UInt64 = 0x7000_0006D
 
     /// Adds pluma's Caps→F18 entry.
+    ///
+    /// The list written back is always the *distinct* set of mappings (see
+    /// `Table`), so a write also repairs a table that earlier runs bloated.
     /// - Returns: JSON for the mapping list *without* pluma's entry — the exact
     ///   state to restore on teardown or crash (see `CapsLockGuardian`).
     @discardableResult
     static func apply() throws -> String {
-        var entries = try currentEntries()
+        var entries = try currentTable().entries
         entries.removeAll { isOurMapping($0) }
         let restoreJSON = try encodeEntries(entries)
         entries.append(ourMapping)
@@ -26,22 +29,40 @@ enum CapsLockHIDRemap {
         return restoreJSON
     }
 
-    /// Removes only pluma's Caps→F18 mapping. Leaves every other entry alone.
+    /// Removes only pluma's Caps→F18 mapping. Leaves every other entry alone,
+    /// and also collapses duplicates if the table has been bloated.
     static func clearOurMapping() throws {
-        var entries = try currentEntries()
-        let before = entries.count
+        let table = try currentTable()
+        var entries = table.entries
+        let hadOurs = entries.contains(where: isOurMapping)
         entries.removeAll { isOurMapping($0) }
-        guard entries.count != before else { return }
+        guard hadOurs || table.isBloated else { return }
         try setEntries(entries)
     }
 
+    /// Launch-time recovery. A clean exit always removes our mapping, so finding
+    /// it means the last run died; a bloated table means an earlier build
+    /// multiplied it. Both are fixed with one read and at most one write.
+    /// - Returns: whether our mapping was left behind (the caller then turns a
+    ///   stranded Caps Lock off).
+    @discardableResult
+    static func recoverAtLaunch() -> Bool {
+        guard let table = try? currentTable() else { return false }
+        var entries = table.entries
+        let hadOurs = entries.contains(where: isOurMapping)
+        entries.removeAll { isOurMapping($0) }
+        guard hadOurs || table.isBloated else { return false }
+        try? setEntries(entries)
+        return hadOurs
+    }
+
     static func isOurMappingPresent() -> Bool {
-        (try? currentEntries().contains(where: isOurMapping)) ?? false
+        (try? currentTable().entries.contains(where: isOurMapping)) ?? false
     }
 
     // MARK: - Private
 
-    struct Entry: Codable, Equatable {
+    struct Entry: Codable, Hashable {
         var HIDKeyboardModifierMappingSrc: UInt64
         var HIDKeyboardModifierMappingDst: UInt64
     }
@@ -56,79 +77,148 @@ enum CapsLockHIDRemap {
             && entry.HIDKeyboardModifierMappingDst == f18Usage
     }
 
-    private static func currentEntries() throws -> [Entry] {
+    /// The mapping table as `hidutil` reports it, reduced to distinct entries.
+    struct Table: Equatable {
+        /// Distinct entries in first-seen order.
+        var entries: [Entry]
+        /// Entries as printed, duplicates included.
+        var rawCount: Int
+        /// More entries printed than distinct ones: something wrote duplicates.
+        var isBloated: Bool { rawCount > entries.count }
+    }
+
+    private static func currentTable() throws -> Table {
         let output = try runHidutil(arguments: ["property", "--get", "UserKeyMapping"])
-        let text = output.trimmingCharacters(in: .whitespacesAndNewlines)
-        // Empty / null / () means no mapping.
-        if text.isEmpty || text == "null" || text == "()" || text == "(null)" {
-            return []
-        }
-        return entries(fromDump: text)
+        return table(fromDump: output)
     }
 
     /// Parses `hidutil property --get UserKeyMapping` output.
     ///
-    /// Internal for testing. hidutil prints an OpenStep-style plist on current
-    /// macOS and JSON on others, and **it does not guarantee key order** — real
-    /// output lists `Dst` before `Src`. Reading the pair positionally is the bug
-    /// that made every poll believe the mapping was absent and re-apply it.
+    /// Internal for testing. Three facts about the real output drive the design:
+    ///
+    /// - It is **one table per HID service** (153 on a Mac with many devices),
+    ///   not one table. Each service normally holds the same list, so a plain
+    ///   concatenation is the list × the device count. Writing that back to
+    ///   every device (which `--set` does) multiplied the table by ~145 per
+    ///   write: 220 KB became 31 MB and the parse ate 13 GB.
+    /// - It **does not guarantee key order** — real output lists `Dst` before
+    ///   `Src`. Reading the pair positionally once made every poll believe the
+    ///   mapping was absent and re-apply it.
+    /// - It is OpenStep-style on current macOS and JSON on others, with a
+    ///   `RegistryID  Key  Value` header that defeats a real plist parse.
+    ///
+    /// So this is a single linear byte scan, tolerant of all three forms, that
+    /// pairs a `Src` and `Dst` only inside one brace-delimited block and keeps
+    /// each distinct pair once. Cost and memory are bounded by the input size
+    /// and the number of *distinct* mappings, however bloated the table is.
+    static func table(fromDump text: String) -> Table {
+        var text = text
+        return text.withUTF8 { scan($0) }
+    }
+
     static func entries(fromDump text: String) -> [Entry] {
-        if let data = text.data(using: .utf8) {
-            if let decoded = try? JSONDecoder().decode([Entry].self, from: data) {
-                return decoded
+        table(fromDump: text).entries
+    }
+
+    private static let srcKey = Array("HIDKeyboardModifierMappingSrc".utf8)
+    private static let dstKey = Array("HIDKeyboardModifierMappingDst".utf8)
+
+    private static func scan(_ bytes: UnsafeBufferPointer<UInt8>) -> Table {
+        let count = bytes.count
+        let keyLength = srcKey.count
+        var seen = Set<Entry>()
+        var ordered: [Entry] = []
+        var rawCount = 0
+        var src: UInt64?
+        var dst: UInt64?
+        var i = 0
+        while i < count {
+            let byte = bytes[i]
+            if byte == UInt8(ascii: "}") {
+                // A block ended: a Src without its Dst must never pair with the
+                // next block's Dst.
+                src = nil
+                dst = nil
+            } else if byte == UInt8(ascii: "H"), i + keyLength <= count {
+                let isSrc = hasKey(srcKey, in: bytes, at: i)
+                if isSrc || hasKey(dstKey, in: bytes, at: i) {
+                    let (value, next) = number(in: bytes, from: i + keyLength)
+                    i = next
+                    if let value {
+                        if isSrc { src = value } else { dst = value }
+                    }
+                    if let s = src, let d = dst {
+                        let entry = Entry(
+                            HIDKeyboardModifierMappingSrc: s,
+                            HIDKeyboardModifierMappingDst: d
+                        )
+                        rawCount += 1
+                        if seen.insert(entry).inserted { ordered.append(entry) }
+                        src = nil
+                        dst = nil
+                    }
+                    continue
+                }
             }
-            // OpenStep plists carry no number type, so values arrive as strings.
-            if let list = try? PropertyListSerialization.propertyList(
-                from: data, options: [], format: nil
-            ) as? [[String: Any]] {
-                let parsed = list.compactMap(entry(fromDictionary:))
-                if !parsed.isEmpty { return parsed }
-            }
+            i += 1
         }
-        // Last resort: scan each brace-delimited block on its own so a Src and a
-        // Dst can never be paired across two different entries.
-        return text.components(separatedBy: "}").compactMap { block in
-            guard let src = usage("HIDKeyboardModifierMappingSrc", in: block),
-                  let dst = usage("HIDKeyboardModifierMappingDst", in: block)
-            else { return nil }
-            return Entry(HIDKeyboardModifierMappingSrc: src, HIDKeyboardModifierMappingDst: dst)
+        return Table(entries: ordered, rawCount: rawCount)
+    }
+
+    private static func hasKey(
+        _ key: [UInt8], in bytes: UnsafeBufferPointer<UInt8>, at start: Int
+    ) -> Bool {
+        for offset in 0..<key.count where bytes[start + offset] != key[offset] {
+            return false
+        }
+        return true
+    }
+
+    /// Reads the value after a key: skips `=`, `:`, quotes and whitespace, then
+    /// a decimal or `0x` hex number. hidutil accepts and echoes both.
+    private static func number(
+        in bytes: UnsafeBufferPointer<UInt8>, from start: Int
+    ) -> (UInt64?, Int) {
+        let count = bytes.count
+        var i = start
+        while i < count, isSeparator(bytes[i]) { i += 1 }
+        guard i < count else { return (nil, i) }
+        var radix: UInt64 = 10
+        if bytes[i] == UInt8(ascii: "0"), i + 1 < count,
+           bytes[i + 1] == UInt8(ascii: "x") || bytes[i + 1] == UInt8(ascii: "X") {
+            radix = 16
+            i += 2
+        }
+        var value: UInt64 = 0
+        var digits = 0
+        while i < count, let digit = digitValue(bytes[i], radix: radix) {
+            let (scaled, overflow1) = value.multipliedReportingOverflow(by: radix)
+            let (sum, overflow2) = scaled.addingReportingOverflow(UInt64(digit))
+            if overflow1 || overflow2 { return (nil, i) }
+            value = sum
+            digits += 1
+            i += 1
+        }
+        return (digits > 0 ? value : nil, i)
+    }
+
+    private static func isSeparator(_ byte: UInt8) -> Bool {
+        switch byte {
+        case UInt8(ascii: " "), UInt8(ascii: "\t"), UInt8(ascii: "\n"), UInt8(ascii: "\r"),
+             UInt8(ascii: "="), UInt8(ascii: ":"), UInt8(ascii: "\""):
+            true
+        default:
+            false
         }
     }
 
-    private static func entry(fromDictionary dict: [String: Any]) -> Entry? {
-        guard let src = usage(dict["HIDKeyboardModifierMappingSrc"]),
-              let dst = usage(dict["HIDKeyboardModifierMappingDst"])
-        else { return nil }
-        return Entry(HIDKeyboardModifierMappingSrc: src, HIDKeyboardModifierMappingDst: dst)
-    }
-
-    private static func usage(_ value: Any?) -> UInt64? {
-        switch value {
-        case let number as NSNumber: number.uint64Value
-        case let string as String: parseUsage(string)
+    private static func digitValue(_ byte: UInt8, radix: UInt64) -> UInt8? {
+        switch byte {
+        case UInt8(ascii: "0")...UInt8(ascii: "9"): byte - UInt8(ascii: "0")
+        case UInt8(ascii: "a")...UInt8(ascii: "f") where radix == 16: byte - UInt8(ascii: "a") + 10
+        case UInt8(ascii: "A")...UInt8(ascii: "F") where radix == 16: byte - UInt8(ascii: "A") + 10
         default: nil
         }
-    }
-
-    /// hidutil accepts and echoes both hex (`0x700000039`) and decimal.
-    private static func parseUsage(_ text: String) -> UInt64? {
-        let trimmed = text.trimmingCharacters(in: .whitespaces)
-        if trimmed.lowercased().hasPrefix("0x") {
-            return UInt64(trimmed.dropFirst(2), radix: 16)
-        }
-        return UInt64(trimmed)
-    }
-
-    private static func usage(_ key: String, in block: String) -> UInt64? {
-        guard let regex = try? NSRegularExpression(
-            pattern: "\(key)\\s*=\\s*\"?(0[xX][0-9a-fA-F]+|\\d+)\"?"
-        ) else { return nil }
-        let range = NSRange(block.startIndex..<block.endIndex, in: block)
-        guard let match = regex.firstMatch(in: block, range: range),
-              match.numberOfRanges == 2,
-              let valueRange = Range(match.range(at: 1), in: block)
-        else { return nil }
-        return parseUsage(String(block[valueRange]))
     }
 
     private static func encodeEntries(_ entries: [Entry]) throws -> String {

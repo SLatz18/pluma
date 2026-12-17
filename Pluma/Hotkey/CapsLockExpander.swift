@@ -234,6 +234,12 @@ final class CapsLockExpander: ObservableObject {
     private let defaults: UserDefaults
     private var pollTask: Task<Void, Never>?
     private var remapApplied = false
+    /// Last known answer to "is our Caps→F18 mapping live?". The probe spawns
+    /// `hidutil` and parses its table, so the 3 s poll refreshes it on a
+    /// background task and the main actor only reads the cached answer. It can
+    /// lag one tick; every apply/clear on this actor updates it directly.
+    private var remapPresentCache = false
+    private var remapProbeInFlight = false
     private var activityToken: NSObjectProtocol?
     private var workspaceObservers: [NSObjectProtocol] = []
     private var distributedObservers: [NSObjectProtocol] = []
@@ -274,6 +280,7 @@ final class CapsLockExpander: ObservableObject {
     }
 
     func reevaluate() {
+        refreshRemapPresence()
         let enabled = Preferences.capsShortcutsEnabled(from: defaults)
         let hyperRunning = Self.hyperAppBundleIDs.contains {
             !NSRunningApplication.runningApplications(withBundleIdentifier: $0).isEmpty
@@ -295,8 +302,9 @@ final class CapsLockExpander: ObservableObject {
         guard enabled else {
             // If a prior crash left our mapping while the feature is off, remove
             // only our entry — never wipe the user's other remaps.
-            if CapsLockHIDRemap.isOurMappingPresent() {
+            if remapPresentCache {
                 try? CapsLockHIDRemap.clearOurMapping()
+                remapPresentCache = false
                 CapsLockState.turnOff()
                 remapApplied = false
             }
@@ -379,9 +387,23 @@ final class CapsLockExpander: ObservableObject {
 
     // MARK: - Remap
 
+    /// Re-reads the HID table off the main actor and caches the answer.
+    private func refreshRemapPresence() {
+        guard !remapProbeInFlight else { return }
+        remapProbeInFlight = true
+        Task.detached(priority: .utility) { [weak self] in
+            let present = CapsLockHIDRemap.isOurMappingPresent()
+            await MainActor.run {
+                self?.remapPresentCache = present
+                self?.remapProbeInFlight = false
+            }
+        }
+    }
+
     private func ensureRemap() throws {
-        if remapApplied, CapsLockHIDRemap.isOurMappingPresent(), CapsLockGuardian.isArmed { return }
+        if remapApplied, remapPresentCache, CapsLockGuardian.isArmed { return }
         let restoreJSON = try CapsLockHIDRemap.apply()
+        remapPresentCache = true
         // Arm before we can possibly crash with the remap live.
         CapsLockGuardian.arm(restoreJSON: restoreJSON)
         remapApplied = true
@@ -391,10 +413,12 @@ final class CapsLockExpander: ObservableObject {
     private func clearRemapIfNeeded() {
         // Retire the guardian first so its snapshot cannot race our own restore.
         CapsLockGuardian.disarm()
-        // Always probe the world — in-memory remapApplied can lie after a crash
-        // recovery or a failed ensureRemap that still wrote.
-        let present = CapsLockHIDRemap.isOurMappingPresent()
-        guard remapApplied || present else { return }
+        // Don't trust remapApplied alone — it can lie after a crash recovery or
+        // a failed ensureRemap that still wrote — so also consult the polled
+        // probe (this runs every tick while the feature is off, and must not
+        // spawn hidutil on the main actor each time).
+        guard remapApplied || remapPresentCache else { return }
+        remapPresentCache = false
         do {
             try CapsLockHIDRemap.clearOurMapping()
             DebugLog.log("caps expander: HID Caps mapping cleared")
