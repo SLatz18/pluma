@@ -40,6 +40,52 @@ final class SuggestionPresentationTests: XCTestCase {
         XCTAssertFalse(Preferences.inlineSuggestions(from: defaults))
     }
 
+    @MainActor
+    func testTerminalPromptMarkerIsOutsideTheSelectionRewrite() {
+        for prefix in ["❯ ", "› ", " ❯ "] {
+            XCTAssertEqual(RexSelection.promptText(prefix + "this is a test of"), "this is a test of")
+            XCTAssertNil(RexSelection.promptText(prefix))
+        }
+        for selected in ["this is a test of ", "foo ❯ bar", "> quoted", "  indented", "❯word"] {
+            XCTAssertEqual(RexSelection.promptText(selected), selected)
+        }
+    }
+
+    @MainActor
+    func testRewritePreviewSuppressesPopupUntilDecision() async {
+        let overlay = SuggestionOverlayController()
+        overlay.statusPlacement = { .bottom }
+        let point = CGPoint(x: 100, y: 100)
+        overlay.show(.status(systemImage: "sparkles", message: "Rewriting…", anchor: point), from: .rewrite)
+        let result = await overlay.withRewritePreview {
+            overlay.showThinking(at: point)
+            overlay.show(.suggestion(text: "of", anchor: point), from: .autocomplete, withShortcuts: true)
+            XCTAssertEqual(overlay.owner, .rewrite)
+            XCTAssertNil(overlay.barMode)
+            return true
+        }
+        XCTAssertTrue(result)
+        XCTAssertNil(overlay.owner)
+        overlay.show(.suggestion(text: "of", anchor: point), from: .autocomplete, withShortcuts: true)
+        XCTAssertEqual(overlay.barMode, .suggestion("of"))
+        overlay.hide()
+    }
+
+    @MainActor
+    func testSupersededPreviewCannotConfirmOrHideListening() async {
+        let overlay = SuggestionOverlayController()
+        let point = CGPoint(x: 100, y: 100)
+        overlay.show(.status(systemImage: "sparkles", message: "Rewriting…", anchor: point), from: .rewrite)
+        let result = await overlay.withRewritePreview {
+            overlay.show(.dictation(transcript: "", anchor: point), from: .dictation)
+            return true
+        }
+        XCTAssertFalse(result)
+        XCTAssertEqual(overlay.owner, .dictation)
+        XCTAssertEqual(overlay.barMode, .listening)
+        overlay.hide()
+    }
+
     // MARK: Who owns the pill
 
     // Autocomplete offers things nobody asked for; dictation runs because a key

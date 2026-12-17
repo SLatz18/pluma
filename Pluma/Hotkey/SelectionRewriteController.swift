@@ -111,7 +111,8 @@ final class SelectionRewriteController: ObservableObject {
 
         isWorking = true
         defer { isWorking = false }
-        guard let (element, selectedText, copyOnly) = await settledSelection() else {
+        guard let (element, rawText, copyOnly) = await settledSelection(),
+              let selectedText = copyOnly ? RexSelection.promptText(rawText) : rawText else {
             DebugLog.log("rewrite: no focused element with a text selection")
             flash(systemImage: "text.cursor", message: "Select some text first")
             return
@@ -172,15 +173,18 @@ final class SelectionRewriteController: ObservableObject {
                 flash(systemImage: "checkmark.circle", message: "Looks good already", tone: .neutral)
                 return
             }
-            overlay.hide(from: .rewrite)
             let pipeline = chain.map(\.title).joined(separator: " → ")
             let selection = Self.previewRect(of: element, range: originalRange, fallback: anchor)
             var pid: pid_t = 0
             AXUIElementGetPid(element, &pid)
-            let confirmed = await feedback.confirmSelection(
-                original: selectedText, revised: output, pipeline: pipeline, selection: selection, pid: pid,
-                copyOnly: copyOnly, isCurrent: { AXFocus.stillFocused(element) && selectionMatches() }
-            )
+            let confirmed = await overlay.withRewritePreview {
+                await feedback.confirmSelection(
+                    original: selectedText, revised: output, pipeline: pipeline, selection: selection, pid: pid,
+                    copyOnly: copyOnly, isCurrent: { [overlay] in
+                        overlay.owner == .rewrite && AXFocus.stillFocused(element) && selectionMatches()
+                    }
+                )
+            }
             guard confirmed, !Task.isCancelled, AXFocus.stillFocused(element), selectionMatches() else { return }
             if let clipboardVersion {
                 let board = NSPasteboard.general

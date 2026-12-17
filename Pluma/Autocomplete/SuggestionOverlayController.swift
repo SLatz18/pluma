@@ -398,6 +398,19 @@ final class SuggestionOverlayController {
         presentBar(.thinking, at: anchor)
     }
 
+    // The preview lives in its own panel. Hide the progress UI but retain
+    // ownership so a terminal redraw cannot start an autocomplete request.
+    func withRewritePreview(_ present: () async -> Bool) async -> Bool {
+        guard currentOwner == .rewrite else { return false }
+        retireTextWindow()
+        presentBar(nil, at: nil)
+        let generation = hideGeneration
+        let confirmed = await present()
+        guard currentOwner == .rewrite, hideGeneration == generation else { return false }
+        currentOwner = nil
+        return confirmed
+    }
+
     func hideThinking() {
         if currentOwner == .autocomplete, barMode == .thinking { hide() }
     }

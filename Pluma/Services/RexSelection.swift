@@ -194,6 +194,15 @@ final class RexDragTracker {
 // as a substitute for replacing the highlighted cells.
 @MainActor
 enum RexSelection {
+    // Dragging from the gutter can include the prompt itself. Remove just
+    // the leading terminal marker, keeping indentation in the actual draft.
+    static func promptText(_ text: String) -> String? {
+        let line = text.drop(while: { $0 == " " || $0 == "\t" })
+        guard line.hasPrefix("❯ ") || line.hasPrefix("› ") else { return text }
+        let draft = String(line.dropFirst(2))
+        return TextEnvelope(draft) == nil ? nil : draft
+    }
+
     private static func attribute(_ key: String, of element: AXUIElement) -> CFTypeRef? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, key as CFString, &value) == .success else { return nil }
