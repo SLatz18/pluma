@@ -111,6 +111,22 @@ final class ReaderController: ObservableObject {
         OpenAITTSCatalog.voices(compatibleWithModel: openAITTSModelID)
     }
 
+    var voiceLabel: String {
+        switch speechProvider {
+        case .appleOnDevice:
+            voiceEntries.first(where: { $0.voice.identifier == voiceIdentifier })?.voice.name ?? "System default"
+        case .openAI:
+            openAIVoiceOptions.first(where: { $0.id == openAIVoiceID })?.title ?? openAIVoiceID
+        }
+    }
+
+    var speedLabel: String {
+        let relative = speechProvider.isLocal
+            ? rate / Preferences.defaultReaderRate
+            : ReaderVoiceCatalog.openAISpeed(fromReaderRate: rate)
+        return relative.formatted(.number.precision(.fractionLength(0...2))) + "×"
+    }
+
     var selectedOpenAIModelDetail: String {
         openAIModels.first(where: { $0.id == openAITTSModelID })?.detail
             ?? OpenAITTSCatalog.detail(forModelID: openAITTSModelID)

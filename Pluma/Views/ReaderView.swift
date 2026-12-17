@@ -568,7 +568,11 @@ struct ReaderView: View {
     private var playbackButton: some View {
         Button {
             isPlaygroundFocused = false
-            Task { await controller.speakPlaygroundText(playgroundText) }
+            if isPlaygroundBusy {
+                controller.stopSpeaking()
+            } else {
+                Task { await controller.speakPlaygroundText(playgroundText) }
+            }
         } label: {
             if controller.activity == .processing || controller.activity == .reading {
                 Label("Stop", systemImage: "stop.fill")
@@ -604,6 +608,59 @@ struct ReaderView: View {
         .id(NavigationFocus.readerSpeech.scrollTarget)
     }
 
+    private var compactPreview: some View {
+        let empty = playgroundText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hint = controller.speechProvider.isLocal
+            ? "Playback preview on this Mac"
+            : "Preview sends text to \(OpenAIEndpoint.destinationName())."
+        return VStack(spacing: DS.Spacing.small) {
+            HStack(spacing: DS.Spacing.small) {
+                DSIconTile(systemImage: "speaker.wave.2", tint: DS.Feature.reader.color, size: 32, symbolSize: 15)
+                    .accessibilityHidden(true)
+                TextEditor(text: playgroundTextBinding)
+                    .accessibilityLabel("Reader preview")
+                    .accessibilityIdentifier("compact-reader-preview")
+                    .scrollContentBackground(.hidden)
+                    .focused($isPlaygroundFocused)
+                    .disabled(isPlaygroundBusy)
+                    .overlay(alignment: .topLeading) {
+                        if playgroundText.isEmpty && !isPlaygroundFocused {
+                            Text(Self.previewSample)
+                                .foregroundStyle(.secondary)
+                                .padding(.leading, 5)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .frame(height: 38)
+            }
+            .padding(.vertical, DS.Spacing.small)
+            .padding(.horizontal, DS.Spacing.medium)
+            .compactSurface(fill: DS.Compact.accent.opacity(0.075))
+            HStack {
+                if isPlaygroundBusy {
+                    ProgressView().controlSize(.small).accessibilityLabel("Reader active")
+                }
+                Text(controller.errorMessage ?? hint)
+                    .foregroundStyle(.secondary).font(.callout)
+                Spacer()
+                if empty && !isPlaygroundBusy {
+                    Button("Play sample", systemImage: "play.fill") {
+                        isPlaygroundFocused = false
+                        controller.previewVoice(Self.previewSample)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .disabled(needsCloudSetup)
+                    .accessibilityIdentifier("compact-reader-sample")
+                } else {
+                    playbackButton.disabled(needsCloudSetup && !isPlaygroundBusy)
+                }
+            }
+        }
+    }
+
+    static let previewSample = "I’ll send the revised deck after our call tomorrow."
+
     private var compactControls: some View {
         VStack(spacing: DS.Spacing.medium) {
             CompactTitle(page: .reader, shortcut: controller.shortcut.display, enabled: $controller.isEnabled)
@@ -628,7 +685,7 @@ struct ReaderView: View {
                 DSSettingRow("Speaking rate") {
                     Slider(value: $controller.rate, in: Preferences.readerRateRange)
                         .frame(width: 160).accessibilityLabel("Speaking rate")
-                    Text(speedLabel)
+                    Text(controller.speedLabel)
                         .monospacedDigit()
                         .frame(width: 48, alignment: .trailing)
                 }
@@ -647,38 +704,9 @@ struct ReaderView: View {
             .padding(.horizontal, DS.Spacing.large)
             .compactSurface()
 
-            TextEditor(text: playgroundTextBinding)
-                .accessibilityLabel("Reader preview")
-                .accessibilityIdentifier("compact-reader-preview")
-                .scrollContentBackground(.hidden)
-                .padding(8).frame(height: 58)
-                .overlay(alignment: .topLeading) {
-                    if playgroundText.isEmpty && !isPlaygroundFocused {
-                        Text("Type or paste text to hear a preview.")
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 13).padding(.top, 8)
-                            .allowsHitTesting(false)
-                    }
-                }
-                .compactSurface(fill: DS.Compact.inset)
-                .focused($isPlaygroundFocused)
-                .disabled(isPlaygroundBusy)
-            HStack {
-                Text(controller.errorMessage ?? playgroundDetail)
-                    .foregroundStyle(.secondary).font(.callout)
-                Spacer()
-                playbackButton
-                    .disabled(needsCloudSetup && !isPlaygroundBusy)
-            }
+            compactPreview
             CompactWritingEngine(page: .reader)
                 .id(NavigationFocus.readerListening.scrollTarget)
         }
-    }
-
-    private var speedLabel: String {
-        let relative = controller.speechProvider.isLocal
-            ? controller.rate / Preferences.defaultReaderRate
-            : ReaderVoiceCatalog.openAISpeed(fromReaderRate: controller.rate)
-        return relative.formatted(.number.precision(.fractionLength(0...2))) + "×"
     }
 }

@@ -145,8 +145,11 @@ struct CompactModelSettingsLink: View {
                 returnFocus: returnFocus
             )
         } label: {
-            Image(systemName: "slider.horizontal.3")
-                .frame(width: 24, height: 24)
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.medium))
+                .frame(width: 30, height: 29)
+                .background(.white.opacity(0.035), in: Capsule())
+                .overlay(Capsule().strokeBorder(DS.Compact.border))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

@@ -98,6 +98,25 @@ final class PlumaNavigationUITests: XCTestCase {
         XCTAssertEqual(draft.value as? String, "Keep this draft")
     }
 
+    func testCompactPreviewActionsStayInsideTheirTools() {
+        let controls = app.descendants(matching: .any)
+        XCTAssertTrue(controls["nav-autocomplete"].waitForExistence(timeout: 5))
+        controls["nav-autocomplete"].click()
+        XCTAssertTrue(controls["sample-word"].waitForExistence(timeout: 2))
+        controls["sample-word"].click()
+        controls["sample-all"].click()
+        XCTAssertFalse(controls["sample-word"].exists)
+        controls["sample-replay"].click()
+        XCTAssertTrue(controls["sample-word"].waitForExistence(timeout: 2))
+        controls["nav-rewrite"].click()
+        XCTAssertTrue(controls["compact-recipe-reset"].waitForExistence(timeout: 2))
+        controls["nav-reader"].click()
+        XCTAssertTrue(controls["compact-reader-sample"].waitForExistence(timeout: 2))
+        controls["compact-reader-preview"].click()
+        controls["compact-reader-preview"].typeText("My draft")
+        XCTAssertFalse(controls["compact-reader-sample"].exists)
+    }
+
     func testGearExposesCloudAccessAndWritingInPlace() {
         let controls = app.descendants(matching: .any)
         XCTAssertTrue(controls["open-compact-settings"].waitForExistence(timeout: 5))

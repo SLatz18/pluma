@@ -27,6 +27,33 @@ final class ChainReorderTests: XCTestCase {
         func cancel() async {}
     }
 
+    func testChangingSamplesNeverOverwritesADraft() {
+        let model = RewriteViewModel(defaults: makeDefaults())
+        let first = model.inputText
+        model.nextSample()
+        XCTAssertNotEqual(model.inputText, first)
+        model.nextSample()
+        XCTAssertEqual(model.inputText, first)
+        model.inputText = "My writing"
+        XCTAssertFalse(model.canCycleSample)
+        model.nextSample()
+        XCTAssertEqual(model.inputText, "My writing")
+    }
+
+    func testResetRestoresRecipeOrderAndKeepsDraft() {
+        let defaults = makeDefaults()
+        let original: [RewriteIntent] = [.grammar, .shorten]
+        Preferences.saveChain(original, to: defaults)
+        let model = RewriteViewModel(defaults: defaults)
+        model.inputText = "My writing"
+        model.toggleInChain(.shorten)
+        model.toggleInChain(.improve)
+        model.resetRecipe(to: original)
+        XCTAssertEqual(model.chain, original)
+        XCTAssertEqual(Preferences.chain(from: defaults), original)
+        XCTAssertEqual(model.inputText, "My writing")
+    }
+
     // MARK: Rewrite chain
 
     func testMoveInChainSwapsMiddleItemDown() {

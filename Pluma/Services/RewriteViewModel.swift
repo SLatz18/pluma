@@ -26,7 +26,24 @@ final class RewriteViewModel: ObservableObject {
         }
     }
     @Published private(set) var status: ProviderStatus = .checking
-    @Published var inputText = "Hey Alex, I just wanted to check and see if you had a chance to take a look at the deck before our call tomorrow." {
+    private static let examples = [
+        "Hey Alex, I just wanted to check and see if you had a chance to take a look at the deck before our call tomorrow.",
+        "hi sam i was thinking we could maybe move our meeting to thursday afternoon if that works for you"
+    ]
+
+    // Cycling examples is available only for unedited samples and empty input.
+    // A draft or an adopted rewrite must stay intact.
+    var canCycleSample: Bool {
+        !isRewriting && (inputText.isEmpty || Self.examples.contains(inputText))
+    }
+
+    func nextSample() {
+        guard canCycleSample else { return }
+        let current = Self.examples.firstIndex(of: inputText) ?? -1
+        inputText = Self.examples[(current + 1) % Self.examples.count]
+    }
+
+    @Published var inputText = RewriteViewModel.examples[0] {
         didSet {
             if inputText != oldValue {
                 invalidateRewrite()
@@ -105,6 +122,12 @@ final class RewriteViewModel: ObservableObject {
         Preferences.saveChain(chain, to: defaults)
         outputText = ""
         errorMessage = nil
+    }
+
+    func resetRecipe(to original: [RewriteIntent]) {
+        guard chain != original else { return }
+        chain = original
+        Preferences.saveChain(chain, to: defaults)
     }
 
     func removeFromChain(_ intent: RewriteIntent) {

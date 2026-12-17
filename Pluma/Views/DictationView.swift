@@ -34,9 +34,13 @@ struct DictationView: View {
 
             if compact {
                 compactControls
-                CompactOptions("Shortcuts, cleanup steps and replies") {
+                if controller.cleanupEnabled {
+                    CompactOptions("Cleanup steps") {
+                        cleanupRecipeSection
+                    }
+                }
+                CompactOptions("Shortcuts and draft replies") {
                     shortcutCard
-                    cleanupRecipeSection
                     draftReplySection
                 }
             } else {

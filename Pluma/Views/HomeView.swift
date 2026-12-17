@@ -126,15 +126,24 @@ struct HomeView: View {
     }
 
 
+    @State private var initialRecipe: [RewriteIntent]?
+
     private var recipeChoices: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.small) {
             HStack {
                 Text("Recipe").font(.body.weight(.semibold))
                 Spacer()
-                Text("Steps run in the order you select them.").font(.callout).foregroundStyle(.secondary)
+                Button("Reset") {
+                    if let initialRecipe { model.resetRecipe(to: initialRecipe) }
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(DS.Compact.accent)
+                .disabled(initialRecipe == nil || initialRecipe == model.chain)
+                .help("Restore the recipe you had when you opened Rewrite.")
+                .accessibilityIdentifier("compact-recipe-reset")
             }
             HStack(spacing: DS.Spacing.small) {
-                ForEach(RewriteIntent.allCases) { intent in
+                ForEach([RewriteIntent.grammar, .shorten, .improve, .professional]) { intent in
                     let index = model.chain.firstIndex(of: intent)
                     Button {
                         model.toggleInChain(intent)
@@ -149,7 +158,8 @@ struct HomeView: View {
                         }
                         .font(.callout.weight(.medium))
                         .lineLimit(1)
-                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .padding(.horizontal, DS.Spacing.medium)
+                        .frame(minHeight: 36)
                         .foregroundStyle(index == nil ? Color.primary : DS.Compact.accent)
                         .compactSurface(fill: index == nil ? .clear : DS.Compact.accent.opacity(0.13))
                         .contentShape(Rectangle())
@@ -167,6 +177,7 @@ struct HomeView: View {
                 }
             }
         }
+        .onAppear { initialRecipe = model.chain }
     }
 
 }

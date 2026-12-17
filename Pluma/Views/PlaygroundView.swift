@@ -10,21 +10,24 @@ struct PlaygroundView: View {
         if compact {
             VStack(spacing: DS.Spacing.medium) {
                 HStack(alignment: .top, spacing: DS.Spacing.medium) {
-                    editor(title: "Original", text: $model.inputText, isEditable: true)
-                    output
+                    compactColumn(title: "Original", value: model.inputText, original: true)
+                    compactColumn(title: "Rewrite", value: model.outputText, original: false)
                 }
                 HStack {
                     if let error = model.errorMessage {
                         Text(error).font(.callout).foregroundStyle(.orange)
                     } else if !model.status.isReady {
                         Text(model.status.title).font(.callout).foregroundStyle(.secondary)
-                    } else if !model.outputText.isEmpty {
-                        Text("\(words(model.inputText)) → \(words(model.outputText)) words")
-                            .font(.callout).foregroundStyle(.secondary)
+                    } else if model.canCycleSample {
+                        Button("Next sample", systemImage: "arrow.counterclockwise") { model.nextSample() }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(DS.Compact.accent)
+                            .accessibilityIdentifier("compact-next-sample")
                     }
                     Spacer()
-                    Button("Copy rewrite") { model.copyOutput() }
-                        .disabled(model.outputText.isEmpty)
+                    if !model.outputText.isEmpty {
+                        Button("Copy rewrite") { model.copyOutput() }
+                    }
                     Button {
                         Task { await model.rewrite() }
                     } label: {
@@ -39,6 +42,46 @@ struct PlaygroundView: View {
         } else {
             classicPlayground
         }
+    }
+
+    private func compactColumn(title: String, value: String, original: Bool) -> some View {
+        let count = words(value)
+        return VStack(alignment: .leading, spacing: DS.Spacing.small) {
+            HStack {
+                Text(title).font(.callout.weight(.medium))
+                    .foregroundStyle(original ? Color.primary : DS.Compact.accent)
+                Spacer()
+                Text(count == 1 ? "1 word" : "\(count) words")
+                    .font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                if !original && !value.isEmpty {
+                    Button { model.useOutputAsInput() } label: {
+                        Image(systemName: "arrow.uturn.left")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Use result as original")
+                    .help("Use result as original")
+                }
+            }
+            .padding(.horizontal, 4)
+            if original {
+                TextEditor(text: $model.inputText)
+                    .accessibilityLabel("Original")
+                    .scrollContentBackground(.hidden)
+            } else {
+                ScrollView {
+                    Text(value.isEmpty ? "Your rewrite will appear here." : value)
+                        .foregroundStyle(value.isEmpty ? Color.secondary : Color.primary)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                        .padding(.horizontal, 4)
+                }
+                .accessibilityLabel("Rewrite result")
+            }
+        }
+        .font(.body)
+        .padding(DS.Spacing.medium)
+        .frame(maxWidth: .infinity, minHeight: 154, maxHeight: 154, alignment: .topLeading)
+        .compactSurface(fill: original ? DS.Compact.inset : DS.Compact.accent.opacity(0.075))
     }
 
     private func words(_ value: String) -> Int {

@@ -241,42 +241,52 @@ private struct CompactSuggestionPreview: View {
     @State private var sample = SuggestionSample()
 
     var body: some View {
-        VStack(spacing: DS.Spacing.large) {
+        HStack(spacing: DS.Spacing.small) {
             HStack(spacing: 0) {
                 Text(sample.text)
-                Rectangle().fill(DS.Compact.accent).frame(width: 2, height: 20)
+                Rectangle().fill(DS.Compact.accent).frame(width: 2, height: 16)
                 if inline && !sample.suggestion.isEmpty {
                     Text(" " + sample.suggestion).foregroundStyle(.secondary)
                 }
             }
-            .font(.title3)
-            HStack(spacing: 10) {
-                Image(systemName: "character.cursor.ibeam").foregroundStyle(DS.Compact.accent)
-                if !inline { Text(sample.suggestion).fontWeight(.semibold) }
-                Text("Tab").bold()
-                Text("Word")
-                Divider().frame(height: 15)
-                Text("⇧ Tab").bold()
-                Text("All")
+            .font(.body)
+            Spacer(minLength: 0)
+            if !sample.suggestion.isEmpty {
+                HStack(spacing: DS.Spacing.small) {
+                    Image(systemName: "sparkles").foregroundStyle(DS.Compact.accent)
+                    if !inline { Text(sample.suggestion).foregroundStyle(DS.Compact.accent) }
+                    Button { sample.accept(all: false) } label: {
+                        Text("**Tab**  Word")
+                    }
+                    .accessibilityLabel("Accept word")
+                    .accessibilityIdentifier("sample-word")
+                    Divider().frame(height: 15)
+                    Button { sample.accept(all: true) } label: {
+                        Text("**⇧ Tab**  All")
+                    }
+                    .accessibilityLabel("Accept all")
+                    .accessibilityIdentifier("sample-all")
+                }
+                .buttonStyle(.plain)
+                .font(.callout)
+                .fixedSize()
+                .padding(.horizontal, DS.Spacing.medium).padding(.vertical, DS.Spacing.small)
+                .background(DS.Compact.background, in: Capsule())
+                .overlay(Capsule().strokeBorder(DS.Compact.border))
             }
-            .font(.callout)
-            .padding(.horizontal, 16).padding(.vertical, 11)
-            .background(DS.Compact.background, in: Capsule())
-            .overlay(Capsule().strokeBorder(DS.Compact.border))
-            .opacity(sample.suggestion.isEmpty ? 0 : 1)
-        }
-        .frame(maxWidth: .infinity, minHeight: 136)
-        .compactSurface(fill: DS.Compact.inset)
-        .onChange(of: inline) { sample = SuggestionSample() }
-        HStack {
-            Button("Replay", systemImage: "arrow.counterclockwise") { sample = SuggestionSample() }
+            if sample.accepted > 0 {
+                Button { sample = SuggestionSample() } label: {
+                    Image(systemName: "arrow.counterclockwise")
+                }
                 .buttonStyle(.plain).foregroundStyle(DS.Compact.accent)
-            Spacer()
-            Button("Accept word") { sample.accept(all: false) }.disabled(sample.suggestion.isEmpty)
-            Button("Accept all") { sample.accept(all: true) }
-                .disabled(sample.suggestion.isEmpty)
-                .buttonStyle(.borderedProminent)
+                .accessibilityLabel("Replay")
+                .accessibilityIdentifier("sample-replay")
+                .help("Replay")
+            }
         }
-        .controlSize(.large)
+        .padding(.horizontal, DS.Spacing.medium)
+        .frame(maxWidth: .infinity, minHeight: 62)
+        .compactSurface()
+        .onChange(of: inline) { sample = SuggestionSample() }
     }
 }

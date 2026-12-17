@@ -63,7 +63,15 @@ Default hotkeys use Caps Lock chords (⇪E rewrite, ⇪R rewrite what I copied,
 Compact is the default window. Click the gear, press **⌘,** or use the menu
 bar to open Settings in place. Click **Done**, press **Esc** or click the
 gear again to return to your last tool. You can also switch tabs directly.
-Your Reader draft stays in memory while you navigate.
+Overview shows the active microphone and Reader voice when those tools
+are ready. Open **Review permissions** to see access and processing details.
+
+In Rewrite, **Next sample** cycles through examples until you edit the
+original. **Reset** restores the recipe you had when you opened the tab and
+keeps your draft. In Autocomplete, click **Tab Word** or **⇧ Tab All** in
+the preview to try accepting a suggestion. In Reader, **Play sample** uses
+the selected voice. Type your own text to read it instead. Your Reader draft
+stays in memory while you navigate.
 
 - **AI & models** is the first section in Settings. You can also open it
   from Overview. Rewrite, Autocomplete and Reader summaries share a writing

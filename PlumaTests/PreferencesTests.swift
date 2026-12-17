@@ -57,6 +57,19 @@ final class PreferencesTests: XCTestCase {
         XCTAssertEqual(Preferences.dictationMicName(from: defaults), "")
     }
 
+    func testOverviewUsesActiveMicrophoneAndFollowsReconnectBetweenRecordings() {
+        let local = MicrophoneSelection.Option(id: "local", name: "Mac")
+        let external = MicrophoneSelection.Option(id: "usb", name: "Studio")
+        func name(_ devices: [MicrophoneSelection.Option], _ recording: String? = nil) -> String {
+            MicrophoneSelection.displayName(preferred: "usb", available: devices, systemID: "local", recordingID: recording)
+        }
+        XCTAssertEqual(name([]), "No microphone available")
+        XCTAssertEqual(name([local]), "Mac")
+        XCTAssertEqual(name([local, external], "local"), "Mac")
+        XCTAssertEqual(name([local, external]), "Studio")
+        XCTAssertEqual(MicrophoneSelection.displayName(preferred: "", available: [local], systemID: "local"), "Mac")
+    }
+
     func testMicrophonePickerFollowsAReplacementAndRestoresThePreference() {
         let headset = MicrophoneSelection.Option(id: "headset", name: "Headset")
         let builtIn = MicrophoneSelection.Option(id: "builtIn", name: "Built-in mic")

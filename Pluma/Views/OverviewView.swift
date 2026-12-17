@@ -6,7 +6,7 @@ struct OverviewView: View {
     @EnvironmentObject private var model: RewriteViewModel
     @EnvironmentObject private var autocomplete: AutocompleteCoordinator
     @EnvironmentObject private var dictation: DictationController
-    @EnvironmentObject private var credentials: OpenAICredentials
+    @State private var inputName = "System default"
     @EnvironmentObject private var reader: ReaderController
 
     @Environment(\.compactWindow) private var compact
@@ -224,7 +224,27 @@ struct OverviewView: View {
 
     private var compactOverview: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.large) {
-            CompactTitle(page: .overview)
+            HStack {
+                CompactTitle(page: .overview)
+                Button {
+                    MainNavigation.shared.select(.ai)
+                } label: {
+                    HStack(spacing: DS.Spacing.small) {
+                        Label("AI & models", systemImage: "sparkles")
+                        Image(systemName: "chevron.right").font(.caption)
+                    }
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(DS.Compact.accent)
+                    .padding(.horizontal, DS.Spacing.medium)
+                    .frame(minHeight: 32)
+                    .background(DS.Compact.accent.opacity(0.11), in: Capsule())
+                    .overlay(Capsule().strokeBorder(DS.Compact.border))
+                }
+                .fixedSize()
+                .buttonStyle(.plain)
+                .help("Writing engine: \(model.provider.title)")
+                .accessibilityIdentifier("shared-setting-ai")
+            }
             VStack(spacing: 0) {
                 ForEach(FeatureDefinition.all) { feature in
                     if feature.id != .rewrite { Divider() }
@@ -254,33 +274,33 @@ struct OverviewView: View {
             }
             .padding(.horizontal, DS.Spacing.large)
             .compactSurface()
-            HStack {
-                Button {
-                    MainNavigation.shared.select(.ai)
-                } label: {
-                    HStack(spacing: DS.Spacing.small) {
-                        Label("AI & models", systemImage: "sparkles")
-                            .fontWeight(.medium)
-                        Text(model.provider.title).foregroundStyle(.secondary)
-                        Image(systemName: "chevron.right").font(.caption)
-                    }
-                    .foregroundStyle(DS.Compact.accent)
-                    .padding(.horizontal, DS.Spacing.medium)
-                    .padding(.vertical, DS.Spacing.small)
-                    .compactSurface(fill: DS.Compact.accent.opacity(0.09))
+            Button {
+                selection = .privacy
+            } label: {
+                HStack(spacing: DS.Spacing.small) {
+                    Label("Review permissions", systemImage: "checkmark.shield")
+                    Image(systemName: "chevron.right").font(.caption)
+                    Spacer()
+                    Text(privacySummary)
                 }
-                .accessibilityIdentifier("shared-setting-ai")
-                Spacer()
-                Button {
-                    selection = .privacy
-                } label: {
-                    Label(privacySummary, systemImage: "checkmark.shield")
-                }
-                .accessibilityIdentifier("shared-setting-privacy")
+                .contentShape(Rectangle())
             }
+            .accessibilityIdentifier("shared-setting-privacy")
             .buttonStyle(.plain)
             .font(.callout)
             .foregroundStyle(.secondary)
+        }
+        .task(id: dictation.isEnabled) {
+            guard dictation.isEnabled else { return }
+            while !Task.isCancelled {
+                inputName = MicrophoneSelection.displayName(
+                    preferred: dictation.microphoneUID,
+                    available: MicrophoneSelection.availableMicrophones(),
+                    systemID: MicrophoneSelection.systemID,
+                    recordingID: dictation.recordingInputID
+                )
+                try? await Task.sleep(for: .seconds(2))
+            }
         }
     }
 
@@ -288,9 +308,9 @@ struct OverviewView: View {
         guard tone(feature) == .success else { return status(feature) }
         switch feature.id {
         case .rewrite: return model.chainDisplay
-        case .autocomplete: return autocomplete.inlineSuggestions ? "Inline with shortcuts" : "Popup with shortcuts"
-        case .dictation: return dictation.provider == .openAI ? credentials.cloudTitle : dictation.provider.title
-        case .reader: return reader.speechProvider == .openAI ? credentials.cloudTitle : reader.speechProvider.title
+        case .autocomplete: return autocomplete.inlineSuggestions ? "Inline suggestions" : "Popup suggestions"
+        case .dictation: return dictation.activity == .idle ? inputName : status(feature)
+        case .reader: return "\(reader.voiceLabel) · \(reader.speedLabel)"
         }
     }
 

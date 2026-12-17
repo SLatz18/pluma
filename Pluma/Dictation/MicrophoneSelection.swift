@@ -32,6 +32,14 @@ enum MicrophoneSelection {
         return orderedIDs(preferred: preferred, available: ids, systemID: systemID).first ?? systemDefaultID
     }
 
+    static func displayName(
+        preferred: String, available: [Option], systemID: String?, recordingID: String? = nil
+    ) -> String {
+        let selected = selectedID(preferred: preferred, available: available, systemID: systemID, recordingID: recordingID)
+        let id = selected.isEmpty ? systemID : selected
+        return available.first(where: { $0.id == id })?.name ?? "No microphone available"
+    }
+
     static var systemID: String? { AVCaptureDevice.default(for: .audio)?.uniqueID }
 
     private static func availableDevices() -> [AVCaptureDevice] {
