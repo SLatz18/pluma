@@ -66,6 +66,8 @@ final class PermissionGuideController {
 
     // MARK: - Steps
 
+    private var stepStartedAt = Date()
+
     private func showNext() {
         advancing = false
         guard !queue.isEmpty else {
@@ -75,6 +77,7 @@ final class PermissionGuideController {
         let kind = queue.removeFirst()
         current = kind
         stepIndex += 1
+        stepStartedAt = Date()
 
         let panel = ensurePanel()
         panel.show(kind: kind, step: stepIndex, of: totalSteps)
@@ -112,7 +115,13 @@ final class PermissionGuideController {
     private func tick() {
         center.refresh()
         reposition()
-        guard let kind = current, !advancing, center.isGranted(kind) else { return }
+        guard let kind = current, !advancing else { return }
+        guard center.isGranted(kind) else {
+            if kind != .microphone, Date().timeIntervalSince(stepStartedAt) > 20 {
+                panel?.showStillWaiting()
+            }
+            return
+        }
         advancing = true
         panel?.showGranted(kind)
         let session = session
@@ -234,14 +243,28 @@ extension PermissionKind {
     var guideSteps: String {
         switch self {
         case .accessibility:
-            "Turn on the switch next to pluma in the Accessibility list."
+            Self.listSteps(list: "Accessibility", restart: false)
         case .inputMonitoring:
-            "Turn on the switch next to pluma in the Input Monitoring list, then click Restart pluma."
+            Self.listSteps(list: "Input Monitoring", restart: true)
         case .screenRecording:
-            "Turn on the switch next to pluma in the Screen Recording list, then click Restart pluma."
+            Self.listSteps(list: "Screen Recording", restart: true)
         case .microphone:
             "Click Allow in the prompt. If you already said no, turn on pluma in the Microphone list."
         }
+    }
+
+    /// The Privacy lists don't accept a drop directly: the reliable route is
+    /// "+", then dragging the icon into the file window that opens. An entry
+    /// left by an older build looks enabled but no longer works, so it has to
+    /// be removed first.
+    private static func listSteps(list: String, restart: Bool) -> String {
+        var text = """
+        1. If pluma is already in the \(list) list, select it and click \u{2212} to remove it. An entry from an older version looks on but doesn't work.
+        2. Click + under the list. In the window that opens, drag the icon below into it, then click Open.
+        3. Turn the switch next to pluma on.
+        """
+        if restart { text += "\n4. Click Restart pluma." }
+        return text
     }
 
     /// Microphone is answered in a native prompt, so there is nothing to drag.
@@ -265,7 +288,7 @@ final class PermissionGuidePanel: NSPanel {
     private let iconView = DraggableAppIconView()
     private let dragCaption = NSTextField(wrappingLabelWithString: "")
     private let statusDot = NSImageView()
-    private let statusLabel = NSTextField(labelWithString: "")
+    private let statusLabel = NSTextField(wrappingLabelWithString: "")
     private let dragRow = NSStackView()
     private let buttonRow = NSStackView()
     private let reopenButton = NSButton()
@@ -319,7 +342,7 @@ final class PermissionGuidePanel: NSPanel {
 
         iconView.image = NSApp.applicationIconImage
         iconView.imageScaling = .scaleProportionallyUpOrDown
-        iconView.toolTip = "Drag into the list in System Settings"
+        iconView.toolTip = "Drag into the window that opens when you click +"
         iconView.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             iconView.widthAnchor.constraint(equalToConstant: 52),
@@ -328,7 +351,7 @@ final class PermissionGuidePanel: NSPanel {
 
         dragCaption.font = .systemFont(ofSize: 12)
         dragCaption.textColor = .secondaryLabelColor
-        dragCaption.stringValue = "Don't see pluma in the list? Drag this icon into it."
+        dragCaption.stringValue = "Drag this into the window that opens when you click +."
         dragCaption.preferredMaxLayoutWidth = Self.width - 2 * Self.padding - 52 - 12
 
         dragRow.orientation = .horizontal
@@ -344,6 +367,7 @@ final class PermissionGuidePanel: NSPanel {
             statusDot.heightAnchor.constraint(equalToConstant: 14)
         ])
         statusLabel.font = .systemFont(ofSize: 12)
+        statusLabel.preferredMaxLayoutWidth = Self.width - 2 * Self.padding - 24
         statusLabel.textColor = .secondaryLabelColor
         let statusRow = NSStackView(views: [statusDot, statusLabel])
         statusRow.orientation = .horizontal
@@ -425,6 +449,12 @@ final class PermissionGuidePanel: NSPanel {
         restartButton.isHidden = !kind.needsRelaunchAfterGrant
         setStatus(symbol: "circle.dotted", color: .systemOrange, text: "Waiting for you to turn it on…")
         resize()
+    }
+
+    func showStillWaiting() {
+        setStatus(
+            symbol: "exclamationmark.circle.fill", color: .systemOrange,
+            text: "Still not allowed. Remove any old pluma entry with \u{2212}, then add it again.")
     }
 
     func showGranted(_ kind: PermissionKind) {
