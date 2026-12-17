@@ -49,15 +49,17 @@ and a deliberate AppKit overlay — under Swift 6 strict concurrency.
 In Rex, drag to highlight text and press your selection rewrite shortcut.
 If Rex copies on selection, Pluma can use that copy for 30 seconds in the
 same terminal. The preview offers **Copy** so you control where to paste it.
-Under Autocomplete, turn off **Draw suggestions in the line** to show the
+Under Autocomplete, choose **Popup** in Compact or turn off **Draw suggestions in the line** in the classic sidebar to show the
 suggested words and shortcuts together in the bottom popup.
 
 Default hotkeys use Caps Lock chords (⇪E rewrite, ⇪R rewrite what I copied,
 ⇪Space dictate, ⇪D draft a reply, ⇪L read). Turn on
 **Use Caps Lock for shortcuts** in Settings → General, or keep using
 [Hyperkey](https://hyperkey.app), or record any ordinary shortcut in-app with
-**Change…**. Settings live in the sidebar of the one pluma window — ⌘, or the
-menu bar icon takes you there. Settings → AI is the unified control center for
+**Change…**. Compact is the default window. Open the gear, press ⌘, or use
+the menu bar to reach Settings. **General → Use classic sidebar** switches
+to the original window immediately. Turning it off restores Compact.
+Both layouts share your settings, shortcuts, and recipes. Settings → AI is the unified control center for
 writing engines, dictation transcription and cleanup, Reader voices/models,
 data paths, and the one shared OpenAI Keychain credential.
 
@@ -78,7 +80,7 @@ Full detail: [PRIVACY.md](PRIVACY.md).
 ## Developer mode
 
 Hidden behind a cheat code: with the pluma window focused, press
-**↑ ↑ ↓ ↓ ← → ← →**. A **Developer** page appears in the sidebar; entering the
+**↑ ↑ ↓ ↓ ← → ← →**. A **Developer** page appears in Settings. Entering the
 code again removes it. There is also a plain switch in Settings → General for
 when the code slips your mind.
 
@@ -168,7 +170,7 @@ should use Developer ID + hardened runtime + notarization. See
 1. Build and open pluma; grant Accessibility when asked.
 2. Pick a recipe pipeline on the Rewrite page; try it in the playground.
 3. Select text in another app and press **Caps Lock E** (or your shortcut). Review the preview, then choose **Replace** or **Keep original**. Return applies the rewrite when the preview shows ↵. Undo is available after replacing.
-4. Enable Autocomplete / Dictation / Reader from their sidebar pages as needed.
+4. Enable Autocomplete / Dictation / Reader from their tabs as needed.
 
 **Edit with pluma** remains available as a macOS Service (right-click →
 Services) for apps where Accessibility insertion misbehaves. The Service returns plain text. Use it only where losing formatting such as links or bold text is acceptable.

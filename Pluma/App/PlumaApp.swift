@@ -62,7 +62,7 @@ struct PlumaApp: App {
         }
     }
 
-    // There is deliberately no `Settings` scene: the main window's sidebar
+    // There is deliberately no `Settings` scene: the main window
     // carries the settings pages, so one surface holds every control. ⌘, and
     // the menu bar's Settings… route there instead of opening a second window.
     // `Window` (not `WindowGroup`) keeps it a true single window — openWindow
@@ -84,7 +84,7 @@ struct PlumaApp: App {
                 .environmentObject(CapsLockExpander.shared)
         }
         .defaultSize(width: 980, height: 700)
-        .windowResizability(.contentMinSize)
+        .windowResizability(.contentSize)
         .windowToolbarStyle(.unifiedCompact(showsTitle: true))
         .commands {
             CommandGroup(replacing: .appSettings) {
@@ -109,7 +109,7 @@ struct PlumaApp: App {
 }
 
 /// The app-menu Settings… item (⌘,). Opens the main window on the General
-/// settings page — settings live in the sidebar, not in a second window.
+/// settings page — both layouts share the same route.
 private struct OpenSettingsPageCommand: View {
     @Environment(\.openWindow) private var openWindow
 

@@ -23,7 +23,8 @@ struct DeveloperView: View {
         DSPage(
             title: "Developer",
             subtitle: "Diagnostics for the caret, the log, and transcription quality.",
-            eyebrow: "cheat code"
+            eyebrow: "cheat code",
+            showsCompactTitle: true
         ) {
             caretCard
             promptEditorCard

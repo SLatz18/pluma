@@ -48,7 +48,9 @@ xcodebuild -project Pluma.xcodeproj -scheme Pluma -configuration Debug \
 - `DesignSystem/` — semantic tokens, feature definitions, shared surfaces,
   WHEN → THEN → RESULT flow, and overlay presentations (`DS.*`).
 - `Views/MainWindowView.swift` — the single window (`Window` scene, no
-  Settings scene). Sidebar: Overview / Rewrite / Autocomplete / Dictation /
+  Settings scene). Compact uses the dark tab bar by default. The persistent
+  pluma.useClassicSidebar flag in General restores the split view. Both
+  use MainNavigation and the same controllers. Pages: Overview / Rewrite / Autocomplete / Dictation /
   Reader, then a Settings group (General / AI / Writing / Privacy, rendered by
   `SettingsPageView`) + Developer when unlocked. `MainNavigation.shared` is
   the one selection plus contextual focus/return route; ⌘,, the menu bar

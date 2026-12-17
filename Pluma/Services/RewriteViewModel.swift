@@ -26,7 +26,7 @@ final class RewriteViewModel: ObservableObject {
         }
     }
     @Published private(set) var status: ProviderStatus = .checking
-    @Published var inputText = "yo idk if u c the deck but ngl the numbers r kinda mid rn, lmk if u want me 2 fix em up b4 the meeting tmrw fr fr" {
+    @Published var inputText = "Hey Alex, I just wanted to check and see if you had a chance to take a look at the deck before our call tomorrow." {
         didSet {
             if inputText != oldValue {
                 invalidateRewrite()

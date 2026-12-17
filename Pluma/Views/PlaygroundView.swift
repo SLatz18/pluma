@@ -4,7 +4,48 @@ struct PlaygroundView: View {
     @EnvironmentObject private var model: RewriteViewModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @Environment(\.compactWindow) private var compact
+
     var body: some View {
+        if compact {
+            VStack(spacing: DS.Spacing.medium) {
+                HStack(alignment: .top, spacing: DS.Spacing.medium) {
+                    editor(title: "Original", text: $model.inputText, isEditable: true)
+                    output
+                }
+                HStack {
+                    if let error = model.errorMessage {
+                        Text(error).font(.callout).foregroundStyle(.orange)
+                    } else if !model.status.isReady {
+                        Text(model.status.title).font(.callout).foregroundStyle(.secondary)
+                    } else if !model.outputText.isEmpty {
+                        Text("\(words(model.inputText)) → \(words(model.outputText)) words")
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Copy rewrite") { model.copyOutput() }
+                        .disabled(model.outputText.isEmpty)
+                    Button {
+                        Task { await model.rewrite() }
+                    } label: {
+                        Text(model.isRewriting ? "Rewriting…" : model.runLabel)
+                    }
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!model.canRewrite)
+                }
+                .controlSize(.large)
+            }
+        } else {
+            classicPlayground
+        }
+    }
+
+    private func words(_ value: String) -> Int {
+        value.split(whereSeparator: \.isWhitespace).count
+    }
+
+    private var classicPlayground: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
@@ -60,16 +101,20 @@ struct PlaygroundView: View {
         .dsCard()
     }
 
+    private func editorHeading(_ label: String) -> some View {
+        Text(compact ? label : label.uppercased())
+            .font(compact ? .callout.weight(.semibold) : DS.eyebrow)
+            .tracking(compact ? 0 : 0.6)
+            .foregroundStyle(Color.primary.opacity(compact ? 0.8 : 0.45))
+    }
+
     private func editor(
         title: String,
         text: Binding<String>,
         isEditable: Bool
     ) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title.uppercased())
-                .font(DS.eyebrow)
-                .tracking(0.6)
-                .foregroundStyle(.tertiary)
+            editorHeading(title)
 
             TextEditor(text: text)
                 .accessibilityLabel(title)
@@ -86,10 +131,7 @@ struct PlaygroundView: View {
     private var output: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("RESULT")
-                    .font(DS.eyebrow)
-                    .tracking(0.6)
-                    .foregroundStyle(.tertiary)
+                editorHeading(compact ? "Rewrite" : "Result")
 
                 Spacer()
 
@@ -103,14 +145,14 @@ struct PlaygroundView: View {
                     .accessibilityLabel("Use result as original")
                     .help("Use as original")
 
-                    Button {
-                        model.copyOutput()
-                    } label: {
-                        Image(systemName: "doc.on.doc")
+                    if !compact {
+                        Button { model.copyOutput() } label: {
+                            Image(systemName: "doc.on.doc")
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Copy result")
+                        .help("Copy")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Copy result")
-                    .help("Copy")
                 }
             }
 
@@ -118,7 +160,7 @@ struct PlaygroundView: View {
                 ZStack(alignment: .topLeading) {
                     if model.outputText.isEmpty {
                         Text("Your rewritten text will appear here.")
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(.secondary)
                             .transition(.opacity)
                     } else {
                         Text(model.outputText)

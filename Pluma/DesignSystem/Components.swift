@@ -27,26 +27,30 @@ struct DSCard<Content: View>: View {
     }
 }
 
+private struct PanelSurface: ViewModifier {
+    @Environment(\.compactWindow) private var compact
+    let inset: Bool
+
+    func body(content: Content) -> some View {
+        if compact {
+            content.compactSurface(fill: inset ? DS.Compact.inset : .white.opacity(0.028))
+        } else {
+            let shape = RoundedRectangle(cornerRadius: inset ? DS.insetRadius : DS.cardRadius, style: .continuous)
+            content
+                .background(inset ? DS.insetBackground : DS.cardBackground, in: shape)
+                .overlay(shape.strokeBorder(DS.hairline))
+                .shadow(color: .black.opacity(inset ? 0 : 0.05), radius: 1.5, y: 1)
+        }
+    }
+}
+
 extension View {
     func dsCard() -> some View {
-        padding(DS.cardPadding)
-            .background(DS.cardBackground, in: RoundedRectangle(cornerRadius: DS.cardRadius, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: DS.cardRadius, style: .continuous)
-                    .strokeBorder(DS.hairline)
-            }
-            .shadow(color: .black.opacity(0.05), radius: 1.5, y: 1)
+        padding(DS.cardPadding).modifier(PanelSurface(inset: false))
     }
 
     func dsInsetSurface() -> some View {
-        background(
-            DS.insetBackground,
-            in: RoundedRectangle(cornerRadius: DS.insetRadius, style: .continuous)
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: DS.insetRadius, style: .continuous)
-                .strokeBorder(DS.hairline)
-        }
+        modifier(PanelSurface(inset: true))
     }
 }
 
@@ -297,11 +301,13 @@ struct DSShortcutCard: View {
 /// the shared page background. The page title lives in the window toolbar
 /// (Safari-style chrome), so this scaffold does not repeat it inline.
 struct DSPage<Content: View>: View {
+    @Environment(\.compactWindow) private var compact
     let title: String
     let subtitle: String
     var eyebrow: String? = nil
     var scrollTarget: String? = nil
     var pageIdentifier: String? = nil
+    let showsCompactTitle: Bool
     let content: Content
 
     init(
@@ -310,6 +316,7 @@ struct DSPage<Content: View>: View {
         eyebrow: String? = nil,
         scrollTarget: String? = nil,
         pageIdentifier: String? = nil,
+        showsCompactTitle: Bool = false,
         @ViewBuilder content: () -> Content
     ) {
         self.title = title
@@ -317,32 +324,28 @@ struct DSPage<Content: View>: View {
         self.eyebrow = eyebrow
         self.scrollTarget = scrollTarget
         self.pageIdentifier = pageIdentifier
+        self.showsCompactTitle = showsCompactTitle
         self.content = content()
     }
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: DS.sectionGap) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        if let eyebrow {
-                            DSEyebrow(trigger: eyebrow)
+                VStack(alignment: .leading, spacing: compact ? DS.Spacing.large : DS.sectionGap) {
+                    if compact {
+                        if showsCompactTitle {
+                            Text(title)
+                                .font(DS.Compact.title)
+                                .accessibilityIdentifier(pageIdentifier ?? title)
                         }
-                        if let pageIdentifier {
-                            Text(subtitle)
-                                .font(.title3)
-                                .foregroundStyle(.secondary)
-                                .accessibilityIdentifier(pageIdentifier)
-                        } else {
-                            Text(subtitle)
-                                .font(.title3)
-                                .foregroundStyle(.secondary)
-                        }
+                    } else {
+                        introduction
                     }
 
                     content
                 }
-                .padding(DS.pagePadding)
+                .padding(.horizontal, compact ? 25 : DS.pagePadding)
+                .padding(.vertical, compact ? 20 : DS.pagePadding)
                 .frame(maxWidth: DS.Control.pageMaxWidth, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .center)
             }
@@ -354,12 +357,31 @@ struct DSPage<Content: View>: View {
                 }
             }
         }
-        .background(DS.pageBackground)
+        .background(compact ? Color.clear : DS.pageBackground)
         .accessibilityLabel(title)
+    }
+
+    private var introduction: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let eyebrow {
+                DSEyebrow(trigger: eyebrow)
+            }
+            if let pageIdentifier {
+                Text(subtitle)
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier(pageIdentifier)
+            } else {
+                Text(subtitle)
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
+            }
+        }
     }
 }
 
 struct DSFeaturePage<Content: View>: View {
+    @Environment(\.compactWindow) private var compact
     let definition: FeatureDefinition
     let subtitle: String
     var scrollTarget: String? = nil
@@ -385,8 +407,10 @@ struct DSFeaturePage<Content: View>: View {
             scrollTarget: scrollTarget,
             pageIdentifier: "\(definition.id.rawValue)-page"
         ) {
-            DSAutomationFlow(definition: definition)
-                .dsCard()
+            if !compact {
+                DSAutomationFlow(definition: definition)
+                    .dsCard()
+            }
             content
         }
     }

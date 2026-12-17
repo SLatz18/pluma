@@ -99,6 +99,7 @@ final class DictationController: ObservableObject {
     @Published private(set) var microphoneUID: String
     @Published private(set) var microphoneName: String
     var recordingInputID: String? { engine.inputID }
+    var inputLevel: Float { engine.inputLevel }
 
     func setMicrophone(uid: String, name: String) {
         microphoneUID = uid

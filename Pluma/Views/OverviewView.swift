@@ -8,6 +8,9 @@ struct OverviewView: View {
     @EnvironmentObject private var dictation: DictationController
     @EnvironmentObject private var reader: ReaderController
 
+    @Environment(\.compactWindow) private var compact
+    @EnvironmentObject private var selectionRewrite: SelectionRewriteController
+
     var body: some View {
         DSPage(
             title: "Overview",
@@ -16,33 +19,37 @@ struct OverviewView: View {
         ) {
             PermissionSetupSection()
 
-            DSSection(
-                "Features",
-                detail: "Open a feature to use or configure it. Shared writing and privacy choices live in Settings."
-            ) {
-                ForEach(FeatureDefinition.all) { feature in
-                    featureCard(feature)
+            if compact {
+                compactOverview
+            } else {
+                DSSection(
+                    "Features",
+                    detail: "Open a feature to use or configure it. Shared writing and privacy choices live in Settings."
+                ) {
+                    ForEach(FeatureDefinition.all) { feature in
+                        featureCard(feature)
+                    }
                 }
-            }
 
-            DSSection("Shared configuration") {
-                VStack(spacing: 0) {
-                    DSSharedSettingLink(
-                        title: "AI engines and models",
-                        value: model.provider.title,
-                        systemImage: "brain",
-                        destination: .ai,
-                        focus: .aiWriting
-                    )
-                    DSRowDivider()
-                    DSSharedSettingLink(
-                        title: "Privacy and stored data",
-                        value: privacySummary,
-                        systemImage: "hand.raised",
-                        destination: .privacy
-                    )
+                DSSection("Shared configuration") {
+                    VStack(spacing: 0) {
+                        DSSharedSettingLink(
+                            title: "AI engines and models",
+                            value: model.provider.title,
+                            systemImage: "brain",
+                            destination: .ai,
+                            focus: .aiWriting
+                        )
+                        DSRowDivider()
+                        DSSharedSettingLink(
+                            title: "Privacy and stored data",
+                            value: privacySummary,
+                            systemImage: "hand.raised",
+                            destination: .privacy
+                        )
+                    }
+                    .dsCard()
                 }
-                .dsCard()
             }
         }
         .accessibilityIdentifier("overview-page")
@@ -213,4 +220,77 @@ struct OverviewView: View {
         }
         return model.provider == .ollama ? "Local processing with Ollama" : "On-device processing"
     }
+
+    private var compactOverview: some View {
+        VStack(alignment: .leading, spacing: DS.Spacing.large) {
+            CompactTitle(page: .overview)
+            VStack(spacing: 0) {
+                ForEach(FeatureDefinition.all) { feature in
+                    if feature.id != .rewrite { Divider() }
+                    Button {
+                        selection = MainPage(feature.id)
+                    } label: {
+                        HStack(spacing: DS.Spacing.medium) {
+                            DSIconTile(systemImage: feature.symbolName, tint: feature.tint.color,
+                                       size: 36, symbolSize: 16)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(feature.name).font(.body.weight(.semibold))
+                                Text(summary(feature)).font(.callout).foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                            }
+                            Spacer()
+                            Text(shortcut(feature.id)).font(.callout.weight(.medium))
+                                .padding(.horizontal, 8).padding(.vertical, 4)
+                                .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: DS.Radius.badge))
+                            Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+                        }
+                        .frame(minHeight: 72)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("overview-\(feature.id.rawValue)")
+                }
+            }
+            .padding(.horizontal, DS.Spacing.large)
+            .compactSurface()
+            HStack {
+                Button {
+                    MainNavigation.shared.navigate(to: .ai, focus: .aiWriting)
+                } label: {
+                    Label(model.provider.title, systemImage: "sparkles")
+                }
+                .accessibilityIdentifier("shared-setting-ai")
+                Spacer()
+                Button {
+                    selection = .privacy
+                } label: {
+                    Label(privacySummary, systemImage: "checkmark.shield")
+                }
+                .accessibilityIdentifier("shared-setting-privacy")
+            }
+            .buttonStyle(.plain)
+            .font(.callout)
+            .foregroundStyle(.secondary)
+        }
+    }
+
+    private func summary(_ feature: FeatureDefinition) -> String {
+        guard tone(feature) == .success else { return status(feature) }
+        switch feature.id {
+        case .rewrite: return model.chainDisplay
+        case .autocomplete: return autocomplete.inlineSuggestions ? "Inline with shortcuts" : "Popup with shortcuts"
+        case .dictation: return dictation.provider.title
+        case .reader: return reader.speechProvider.title
+        }
+    }
+
+    private func shortcut(_ id: FeatureDefinition.ID) -> String {
+        switch id {
+        case .rewrite: selectionRewrite.shortcut.display
+        case .autocomplete: "Tab"
+        case .dictation: dictation.shortcut.display
+        case .reader: reader.shortcut.display
+        }
+    }
+
 }

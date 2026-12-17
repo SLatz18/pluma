@@ -2,6 +2,7 @@ import SwiftUI
 
 struct AutocompleteView: View {
     @EnvironmentObject private var coordinator: AutocompleteCoordinator
+    @Environment(\.compactWindow) private var compact
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private let columns = [
@@ -14,62 +15,37 @@ struct AutocompleteView: View {
             .autocomplete,
             subtitle: "Suggestions appear at the caret while you type in any app."
         ) {
-            heroCard
-
-            DSSection(
-                "Directives",
-                detail: "Stack directives to shape suggestions. They apply in order."
-            ) {
-                LazyVGrid(columns: columns, spacing: DS.Spacing.medium) {
-                    ForEach(CompletionDirective.allCases) { directive in
-                        RecipeActionCard(
-                            title: directive.title,
-                            subtitle: directive.shortDescription,
-                            symbolName: directive.symbolName,
-                            tint: DS.Feature.autocomplete.color,
-                            eyebrow: "As you type",
-                            stepNumber: coordinator.directiveChain
-                                .firstIndex(of: directive).map { $0 + 1 }
-                        ) {
-                            coordinator.toggleDirective(directive)
-                        }
-                    }
+            if compact {
+                CompactTitle(page: .autocomplete, shortcut: "Tab", enabled: $coordinator.isEnabled,
+                             disabled: !coordinator.isPermissionGranted)
+                if !coordinator.isPermissionGranted {
+                    Button("Grant Accessibility access…") { coordinator.requestPermission() }
+                } else if coordinator.activity == .unavailable {
+                    DSStatusRow(color: statusColor, text: statusText)
                 }
-
-                if !coordinator.directiveChain.isEmpty {
-                    directiveStrip
+                CompactSuggestionPreview(inline: $coordinator.inlineSuggestions)
+                CompactRow(title: "Correct misspellings", detail: "Offer spelling fixes before the next word.") {
+                    Toggle("Correct misspellings", isOn: $coordinator.spellCorrectionEnabled)
+                        .labelsHidden().toggleStyle(.switch).disabled(!coordinator.isPermissionGranted)
                 }
-            }
-
-            DSSection("Suggestion appearance") {
-                VStack(spacing: 0) {
-                    DSToggleRow(
-                        title: "Correct misspellings",
-                        detail: "Offer a fix for misspelled words before suggesting what comes next. Tab replaces the word.",
-                        isOn: $coordinator.spellCorrectionEnabled,
-                        disabled: !coordinator.isPermissionGranted
-                    )
-
+                .padding(.horizontal, DS.Spacing.large)
+                .compactSurface()
+                CompactOptions("Directives and spelling memory") {
+                    directives
                     if coordinator.spellCorrectionEnabled {
-                        DSRowDivider()
                         DSToggleRow(
                             title: "Remember corrections",
-                            detail: "Store accepted fixes locally so repeats are instant. Clear anytime in Settings → Privacy.",
+                            detail: "Keep accepted spelling fixes on this Mac.",
                             isOn: $coordinator.spellMemoryEnabled,
                             disabled: !coordinator.isPermissionGranted
                         )
+                        .dsCard()
                     }
-
-                    DSRowDivider()
-                    DSToggleRow(
-                        title: "Draw suggestions in the line",
-                        detail: "Show gray text at the caret. Turn this off to see the suggested words and shortcuts together in the bottom popup.",
-                        isOn: $coordinator.inlineSuggestions,
-                        disabled: !coordinator.isPermissionGranted
-                    )
                 }
-                .animation(DS.Motion.reveal(reduceMotion: reduceMotion), value: coordinator.spellCorrectionEnabled)
-                .dsCard()
+            } else {
+                heroCard
+                directives
+                suggestionAppearance
             }
 
             DSSharedSettingLink(
@@ -83,6 +59,66 @@ struct AutocompleteView: View {
             DSPageFootnote(
                 text: "macOS never shares password fields. Accepted style memory and spelling corrections are stored only when enabled, and can be managed in Settings → Privacy."
             )
+        }
+    }
+
+    private var directives: some View {
+        DSSection(
+            "Directives",
+            detail: "Stack directives to shape suggestions. They apply in order."
+        ) {
+            LazyVGrid(columns: columns, spacing: DS.Spacing.medium) {
+                ForEach(CompletionDirective.allCases) { directive in
+                    RecipeActionCard(
+                        title: directive.title,
+                        subtitle: directive.shortDescription,
+                        symbolName: directive.symbolName,
+                        tint: DS.Feature.autocomplete.color,
+                        eyebrow: "As you type",
+                        stepNumber: coordinator.directiveChain
+                            .firstIndex(of: directive).map { $0 + 1 }
+                    ) {
+                        coordinator.toggleDirective(directive)
+                    }
+                }
+            }
+
+            if !coordinator.directiveChain.isEmpty {
+                directiveStrip
+            }
+        }
+    }
+
+    private var suggestionAppearance: some View {
+        DSSection("Suggestion appearance") {
+            VStack(spacing: 0) {
+                DSToggleRow(
+                    title: "Correct misspellings",
+                    detail: "Offer a fix for misspelled words before suggesting what comes next. Tab replaces the word.",
+                    isOn: $coordinator.spellCorrectionEnabled,
+                    disabled: !coordinator.isPermissionGranted
+                )
+
+                if coordinator.spellCorrectionEnabled {
+                    DSRowDivider()
+                    DSToggleRow(
+                        title: "Remember corrections",
+                        detail: "Store accepted fixes locally so repeats are instant. Clear anytime in Settings → Privacy.",
+                        isOn: $coordinator.spellMemoryEnabled,
+                        disabled: !coordinator.isPermissionGranted
+                    )
+                }
+
+                DSRowDivider()
+                DSToggleRow(
+                    title: "Draw suggestions in the line",
+                    detail: "Show gray text at the caret. Turn this off to see the suggested words and shortcuts together in the bottom popup.",
+                    isOn: $coordinator.inlineSuggestions,
+                    disabled: !coordinator.isPermissionGranted
+                )
+            }
+            .animation(DS.Motion.reveal(reduceMotion: reduceMotion), value: coordinator.spellCorrectionEnabled)
+            .dsCard()
         }
     }
 
@@ -163,5 +199,72 @@ struct AutocompleteView: View {
         parts.append(coordinator.screenContextEnabled ? "Screen context on" : "Screen context off")
         parts.append(coordinator.memoryEnabled ? "Style learning on" : "Style learning off")
         return parts.joined(separator: " · ")
+    }
+}
+
+/// A local sample. Preview clicks never synthesize input into another app.
+struct SuggestionSample {
+    private static let words = ["after", "the", "meeting."]
+    private(set) var accepted = 0
+    var text: String { (["I’ll send the notes"] + Self.words.prefix(accepted)).joined(separator: " ") }
+    var suggestion: String { Self.words.dropFirst(accepted).joined(separator: " ") }
+    mutating func accept(all: Bool) {
+        accepted = all ? Self.words.count : min(accepted + 1, Self.words.count)
+    }
+}
+
+private struct CompactSuggestionPreview: View {
+    @Binding var inline: Bool
+    @State private var sample = SuggestionSample()
+
+    var body: some View {
+        HStack {
+            Text("Suggestion style").font(.body.weight(.semibold))
+            Spacer()
+            Picker("Suggestion style", selection: $inline) {
+                Text("Popup").tag(false)
+                Text("Inline").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 178)
+            .onChange(of: inline) { sample = SuggestionSample() }
+        }
+        VStack(spacing: DS.Spacing.large) {
+            HStack(spacing: 0) {
+                Text(sample.text)
+                Rectangle().fill(DS.Compact.accent).frame(width: 2, height: 20)
+                if inline && !sample.suggestion.isEmpty {
+                    Text(" " + sample.suggestion).foregroundStyle(.secondary)
+                }
+            }
+            .font(.title3)
+            HStack(spacing: 10) {
+                Image(systemName: "character.cursor.ibeam").foregroundStyle(DS.Compact.accent)
+                if !inline { Text(sample.suggestion).fontWeight(.semibold) }
+                Text("Tab").bold()
+                Text("Word")
+                Divider().frame(height: 15)
+                Text("⇧ Tab").bold()
+                Text("All")
+            }
+            .font(.callout)
+            .padding(.horizontal, 16).padding(.vertical, 11)
+            .background(DS.Compact.background, in: Capsule())
+            .overlay(Capsule().strokeBorder(DS.Compact.border))
+            .opacity(sample.suggestion.isEmpty ? 0 : 1)
+        }
+        .frame(maxWidth: .infinity, minHeight: 136)
+        .compactSurface(fill: DS.Compact.inset)
+        HStack {
+            Button("Replay", systemImage: "arrow.counterclockwise") { sample = SuggestionSample() }
+                .buttonStyle(.plain).foregroundStyle(DS.Compact.accent)
+            Spacer()
+            Button("Accept word") { sample.accept(all: false) }.disabled(sample.suggestion.isEmpty)
+            Button("Accept all") { sample.accept(all: true) }
+                .disabled(sample.suggestion.isEmpty)
+                .buttonStyle(.borderedProminent)
+        }
+        .controlSize(.large)
     }
 }

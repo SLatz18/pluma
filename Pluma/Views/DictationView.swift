@@ -30,6 +30,8 @@ struct DictationView: View {
         GridItem(.flexible(), spacing: 12)
     ]
 
+    @Environment(\.compactWindow) private var compact
+
     var body: some View {
         DSFeaturePage(
             .dictation,
@@ -38,17 +40,27 @@ struct DictationView: View {
         ) {
             DSContextualBackLink(page: .dictation)
 
-            heroCard
+            if compact {
+                compactControls
+                CompactOptions("Shortcut, transcription and replies", target: featureScrollTarget) {
+                    shortcutCard
+                    cleanupRecipeSection
+                    draftReplySection
+                    transcriptionSection
+                }
+            } else {
+                heroCard
 
-            shortcutCard
+                shortcutCard
 
-            microphoneSection
+                microphoneSection
 
-            cleanupRecipeSection
+                cleanupRecipeSection
 
-            draftReplySection
+                draftReplySection
 
-            transcriptionSection
+                transcriptionSection
+            }
 
             DSSharedSettingLink(
                 title: "Shared screen context",
@@ -197,15 +209,7 @@ struct DictationView: View {
         ) {
             VStack(spacing: 0) {
                 DSSettingRow("Input") {
-                    Picker("Microphone", selection: microphoneBinding) {
-                        Text(systemInputLabel).tag(MicrophoneSelection.systemDefaultID)
-                        ForEach(microphones) { option in
-                            Text(option.name).tag(option.id)
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(width: 260)
-                    .accessibilityIdentifier("dictation-microphone")
+                    microphonePicker
                 }
 
                 if let routeNotice {
@@ -221,7 +225,7 @@ struct DictationView: View {
         guard let name = microphones.first(where: { $0.id == systemInputID })?.name else {
             return "System default"
         }
-        return "System default (\(name))"
+        return compact ? "Auto · \(name)" : "System default (\(name))"
     }
 
     private var displayedID: String {
@@ -256,14 +260,16 @@ struct DictationView: View {
             identifier: NavigationFocus.dictationEngines.scrollTarget
         ) {
             VStack(spacing: 0) {
-                DSToggleRow(
-                    title: "Clean up with AI",
-                    detail: "Removes filler words and false starts, fixes punctuation. Keeps your wording; if it fails, the raw transcript is inserted.",
-                    isOn: $controller.cleanupEnabled,
-                    disabled: !controller.isEnabled
-                )
+                if !compact {
+                    DSToggleRow(
+                        title: "Clean up with AI",
+                        detail: "Removes filler words and false starts, fixes punctuation. Keeps your wording; if it fails, the raw transcript is inserted.",
+                        isOn: $controller.cleanupEnabled,
+                        disabled: !controller.isEnabled
+                    )
 
-                DSRowDivider()
+                    DSRowDivider()
+                }
 
                 DisclosureGroup(isExpanded: $showAdvanced) {
                     VStack(spacing: 0) {
@@ -516,6 +522,77 @@ struct DictationView: View {
         case .unavailable(let reason):
             reason
         }
+    }
+
+
+    private var compactControls: some View {
+        VStack(spacing: DS.Spacing.large) {
+            CompactTitle(page: .dictation, shortcut: controller.shortcut.display, enabled: $controller.isEnabled)
+            VStack(spacing: 10) {
+                CompactWaveform(active: controller.activity == .listening) { controller.inputLevel }
+                if controller.activity == .idle && controller.isMicPermitted {
+                    Text("Ready to dictate").font(.body.weight(.medium))
+                } else {
+                    Text(statusText).font(.callout).multilineTextAlignment(.center)
+                }
+                if !controller.isMicPermitted {
+                    Button("Grant microphone access…") {
+                        Task { await controller.requestMicrophonePermission() }
+                    }
+                }
+            }
+            .frame(minHeight: 100)
+            VStack(spacing: 0) {
+                CompactRow(title: "Preferred microphone", detail: preferredStatus) {
+                    Text(preferredName).lineLimit(2).multilineTextAlignment(.trailing)
+                }
+                Divider()
+                CompactRow(title: "Current input", detail: inputHint) {
+                    microphonePicker
+                }
+                Divider()
+                CompactRow(title: "Clean up speech", detail: cleanupHint) {
+                    Toggle("Clean up speech", isOn: $controller.cleanupEnabled)
+                        .toggleStyle(.switch).labelsHidden().disabled(!controller.isEnabled)
+                }
+            }
+            .padding(.horizontal, DS.Spacing.large)
+            .compactSurface()
+        }
+    }
+
+    private var preferredName: String {
+        if controller.microphoneUID.isEmpty { return "System default" }
+        return microphones.first { $0.id == controller.microphoneUID }?.name
+            ?? (controller.microphoneName.isEmpty ? "Saved microphone" : controller.microphoneName)
+    }
+
+    private var preferredStatus: String {
+        if controller.microphoneUID.isEmpty { return "Follows macOS." }
+        return microphones.contains { $0.id == controller.microphoneUID } ? "Connected" : "Disconnected"
+    }
+
+    private var inputHint: String {
+        if microphones.isEmpty { return "No microphone available." }
+        if displayedID != controller.microphoneUID { return "Pluma will retry your preferred mic next time." }
+        return "Choose an input to change your preference."
+    }
+
+    private var cleanupHint: String {
+        if !controller.cleanupProvider.isLocal { return "Send transcripts to \(OpenAIEndpoint.destinationName()) for cleanup." }
+        return "Remove filler words and fix punctuation."
+    }
+
+    private var microphonePicker: some View {
+        Picker("Microphone", selection: microphoneBinding) {
+            Text(systemInputLabel).tag(MicrophoneSelection.systemDefaultID)
+            ForEach(microphones) { option in
+                Text(option.name).tag(option.id)
+            }
+        }
+        .labelsHidden()
+        .frame(width: 260)
+        .accessibilityIdentifier("dictation-microphone")
     }
 
 }

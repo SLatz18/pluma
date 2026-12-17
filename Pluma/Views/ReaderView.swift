@@ -18,6 +18,8 @@ struct ReaderView: View {
         GridItem(.flexible(), spacing: 12)
     ]
 
+    @Environment(\.compactWindow) private var compact
+
     var body: some View {
         DSFeaturePage(
             flowDefinition,
@@ -26,17 +28,27 @@ struct ReaderView: View {
         ) {
             DSContextualBackLink(page: .reader)
 
-            heroCard
+            if compact {
+                compactControls
+                CompactOptions("Shortcut, listening mode and speech provider", target: featureScrollTarget) {
+                    shortcutCard
+                    listeningModeSection
+                    speechProviderSection
+                    voiceCard
+                }
+            } else {
+                heroCard
 
-            shortcutCard
+                shortcutCard
 
-            listeningModeSection
+                listeningModeSection
 
-            speechProviderSection
+                speechProviderSection
 
-            voiceCard
+                voiceCard
 
-            playgroundCard
+                playgroundCard
+            }
 
             DSPageFootnote(text: privacyText)
         }
@@ -221,25 +233,7 @@ struct ReaderView: View {
             "Voice",
             detail: "Premium and Enhanced voices sound more natural. Download them in Spoken Content."
         ) {
-            Picker("Voice", selection: $controller.voiceIdentifier) {
-                Text("System default").tag("")
-                ForEach(controller.voiceSections, id: \.tier) { section in
-                    Section(section.title) {
-                        ForEach(section.voices, id: \.identifier) { voice in
-                            Text(
-                                ReaderVoiceCatalog.pickerLabel(
-                                    name: voice.name,
-                                    languageCode: voice.language
-                                )
-                            )
-                            .tag(voice.identifier)
-                        }
-                    }
-                }
-            }
-            .labelsHidden()
-            .frame(width: 220)
-            .focused($isSpeechControlFocused)
+            appleVoicePicker.focused($isSpeechControlFocused)
         }
 
         DSRowDivider()
@@ -310,13 +304,7 @@ struct ReaderView: View {
             "Voice",
             detail: "The documented built-in voices, filtered to what the selected model supports. No API lists voices."
         ) {
-            Picker("OpenAI voice", selection: $controller.openAIVoiceID) {
-                ForEach(controller.openAIVoiceOptions) { voice in
-                    Text(voice.title).tag(voice.id)
-                }
-            }
-            .labelsHidden()
-            .frame(width: 180)
+            openAIVoicePicker
         }
 
         DSRowDivider()
@@ -373,23 +361,7 @@ struct ReaderView: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     Spacer()
-                    Button {
-                        isPlaygroundFocused = false
-                        Task { await controller.speakPlaygroundText(playgroundText) }
-                    } label: {
-                        if controller.activity == .processing || controller.activity == .reading {
-                            Label("Stop", systemImage: "stop.fill")
-                        } else {
-                            Label(controller.deliveryMode.shortTitle, systemImage: "speaker.wave.2.fill")
-                        }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                    .disabled(
-                        controller.activity != .processing
-                            && controller.activity != .reading
-                            && playgroundText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    )
+                    playbackButton
                 }
 
                 TextEditor(text: playgroundTextBinding)
@@ -547,4 +519,111 @@ struct ReaderView: View {
             isSpeechControlFocused = true
         }
     }
+
+    private var appleVoicePicker: some View {
+        Picker("Voice", selection: $controller.voiceIdentifier) {
+            Text("System default").tag("")
+            ForEach(controller.voiceSections, id: \.tier) { section in
+                Section(section.title) {
+                    ForEach(section.voices, id: \.identifier) { voice in
+                        Text(
+                            ReaderVoiceCatalog.pickerLabel(
+                                name: voice.name,
+                                languageCode: voice.language
+                            )
+                        )
+                        .tag(voice.identifier)
+                    }
+                }
+            }
+        }
+        .labelsHidden()
+        .frame(width: 220)
+    }
+
+    private var openAIVoicePicker: some View {
+        Picker("OpenAI voice", selection: $controller.openAIVoiceID) {
+            ForEach(controller.openAIVoiceOptions) { voice in
+                Text(voice.title).tag(voice.id)
+            }
+        }
+        .labelsHidden()
+        .frame(width: 180)
+    }
+
+    private var playbackButton: some View {
+        Button {
+            isPlaygroundFocused = false
+            Task { await controller.speakPlaygroundText(playgroundText) }
+        } label: {
+            if controller.activity == .processing || controller.activity == .reading {
+                Label("Stop", systemImage: "stop.fill")
+            } else {
+                Label(controller.deliveryMode.shortTitle, systemImage: "speaker.wave.2.fill")
+            }
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.large)
+        .disabled(
+            controller.activity != .processing
+                && controller.activity != .reading
+                && playgroundText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        )
+    }
+
+    private var compactControls: some View {
+        VStack(spacing: DS.Spacing.large) {
+            CompactTitle(page: .reader, shortcut: controller.shortcut.display, enabled: $controller.isEnabled)
+            if !autocomplete.isPermissionGranted {
+                Button("Grant Accessibility access to read selections…") { autocomplete.requestPermission() }
+            }
+            VStack(spacing: 0) {
+                CompactRow(title: "Voice", detail: controller.speechProvider.title) {
+                    if controller.speechProvider == .appleOnDevice {
+                        appleVoicePicker
+                    } else {
+                        openAIVoicePicker
+                    }
+                }
+                Divider()
+                CompactRow(title: "Speaking rate", detail: "Adjust the pace of playback.") {
+                    Slider(value: $controller.rate, in: Preferences.readerRateRange)
+                        .frame(width: 200).accessibilityLabel("Speaking rate")
+                }
+                Divider()
+                CompactRow(title: "Summarize first", detail: "Condense long selections before reading.") {
+                    Toggle("Summarize first", isOn: Binding(
+                        get: { controller.deliveryMode == .summarizeWhenHelpful },
+                        set: { controller.deliveryMode = $0 ? .summarizeWhenHelpful : .verbatim }
+                    ))
+                    .labelsHidden().toggleStyle(.switch)
+                }
+            }
+            .padding(.horizontal, DS.Spacing.large)
+            .compactSurface()
+
+            TextEditor(text: playgroundTextBinding)
+                .accessibilityLabel("Reader preview")
+                .scrollContentBackground(.hidden)
+                .padding(8).frame(height: 58)
+                .overlay(alignment: .topLeading) {
+                    if playgroundText.isEmpty && !isPlaygroundFocused {
+                        Text("Type or paste text to hear a preview.")
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 13).padding(.top, 8)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .compactSurface(fill: DS.Compact.inset)
+                .focused($isPlaygroundFocused)
+                .disabled(isPlaygroundBusy)
+            HStack {
+                Text(controller.errorMessage ?? playgroundDetail)
+                    .foregroundStyle(.secondary).font(.callout)
+                Spacer()
+                playbackButton
+            }
+        }
+    }
+
 }

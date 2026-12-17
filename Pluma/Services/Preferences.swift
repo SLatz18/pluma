@@ -2,6 +2,9 @@ import Carbon.HIToolbox
 import Foundation
 
 enum Preferences {
+    /// Opt in to the original split view. Absence of the key selects Compact.
+    static let classicSidebarKey = "pluma.useClassicSidebar"
+
     static let providerKey = "pluma.provider"
     static let intentKey = "pluma.intent"
     static let ollamaModelKey = "pluma.ollamaModel"

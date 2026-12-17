@@ -9,7 +9,8 @@ final class PlumaNavigationUITests: XCTestCase {
         app = XCUIApplication()
         app.launchArguments += [
             "-ApplePersistenceIgnoreState", "YES",
-            "--pluma-ui-openai-state", "missing"
+            "--pluma-ui-openai-state", "missing",
+            "-pluma.useClassicSidebar", "NO"
         ]
         app.launch()
     }
@@ -28,7 +29,24 @@ final class PlumaNavigationUITests: XCTestCase {
         }
     }
 
-    func testSidebarSupportsKeyboardTraversalAtMinimumWindowSize() {
+    func testCompactAndClassicHaveDistinctNavigationAndSharedSettings() {
+        let gear = app.descendants(matching: .any)["open-compact-settings"]
+        XCTAssertTrue(gear.waitForExistence(timeout: 5))
+        gear.click()
+        XCTAssertTrue(app.descendants(matching: .any)["settings-general"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.descendants(matching: .any)["classic-sidebar-flag"].exists)
+
+        app.terminate()
+        app.launchArguments = ["-ApplePersistenceIgnoreState", "YES",
+                               "--pluma-ui-openai-state", "missing", "-pluma.useClassicSidebar", "YES"]
+        app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)["nav-general"].waitForExistence(timeout: 5))
+        XCTAssertFalse(gear.exists)
+        app.descendants(matching: .any)["nav-general"].click()
+        XCTAssertTrue(app.descendants(matching: .any)["settings-general"].waitForExistence(timeout: 2))
+    }
+
+    func testCompactSupportsKeyboardTraversalAtMinimumWindowSize() {
         let overview = app.descendants(matching: .any)["nav-overview"]
         XCTAssertTrue(overview.waitForExistence(timeout: 5))
         overview.click()
@@ -53,6 +71,7 @@ final class PlumaNavigationUITests: XCTestCase {
     }
 
     func testAIControlCenterRoutesToDictationAndBackToExactSection() {
+        app.typeKey(",", modifierFlags: .command)
         let ai = app.descendants(matching: .any)["nav-ai"]
         XCTAssertTrue(ai.waitForExistence(timeout: 5))
         ai.click()

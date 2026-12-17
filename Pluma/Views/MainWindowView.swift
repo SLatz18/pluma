@@ -15,6 +15,12 @@ enum MainPage: String, CaseIterable, Identifiable, Hashable {
 
     var id: String { rawValue }
 
+    static let tools: [MainPage] = [.overview, .rewrite, .autocomplete, .dictation, .reader]
+
+    static func settings(unlocked: Bool) -> [MainPage] {
+        SettingsDestination.allCases.map(\.mainPage) + (unlocked ? [.developer] : [])
+    }
+
     var title: String {
         switch self {
         case .overview: "Overview"
@@ -151,21 +157,18 @@ final class MainNavigation: ObservableObject {
     }
 }
 
-/// One window, one job per page: the sidebar routes between trying Rewrite
-/// recipes and the always-on features.
+/// One route and one set of feature controllers for both window layouts.
 struct MainWindowView: View {
     @EnvironmentObject private var developer: DeveloperMode
     @ObservedObject private var navigation = MainNavigation.shared
 
-    private let featurePages: [MainPage] = [
-        .overview, .rewrite, .autocomplete, .dictation, .reader
-    ]
+    @AppStorage(Preferences.classicSidebarKey) private var classicSidebar = false
+    private let featurePages = MainPage.tools
 
     // The Dev page is filtered out rather than disabled: locked, it is not in
     // the view tree at all.
     private var settingsPages: [MainPage] {
-        [.general, .ai, .writing, .privacy, .developer]
-            .filter { $0 != .developer || developer.isUnlocked }
+        MainPage.settings(unlocked: developer.isUnlocked)
     }
 
     private var pageSelection: Binding<MainPage?> {
@@ -180,6 +183,61 @@ struct MainWindowView: View {
     }
 
     var body: some View {
+        Group {
+            if classicSidebar {
+                classicWindow
+            } else {
+                compactWindow
+            }
+        }
+        .preferredColorScheme(classicSidebar ? nil : .dark)
+        .onAppear { developer.startListeningForCheatCode() }
+        .onDisappear { developer.stopListeningForCheatCode() }
+        .onChange(of: developer.isUnlocked) { _, unlocked in
+            if !unlocked, navigation.page == .developer {
+                navigation.select(.overview)
+            }
+        }
+    }
+
+    private var compactWindow: some View {
+        VStack(spacing: 0) {
+            CompactTabs(pages: featurePages, selection: currentPage, select: navigation.select)
+                .padding(.horizontal, DS.Spacing.xLarge)
+                .padding(.top, 6)
+            if settingsPages.contains(currentPage) {
+                CompactTabs(pages: settingsPages, selection: currentPage, select: navigation.select)
+                    .padding(.horizontal, DS.Spacing.xLarge)
+                    .padding(.top, DS.Spacing.small)
+            }
+            detailContent
+                .id(currentPage)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .environment(\.compactWindow, true)
+        .frame(width: DS.Compact.width, height: DS.Compact.height)
+        .background(DS.Compact.background.ignoresSafeArea())
+        .tint(DS.Compact.accent)
+        .toolbar(removing: .title)
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Text("pluma").font(.title3.weight(.semibold))
+            }
+            .sharedBackgroundVisibility(.hidden)
+            ToolbarItem(placement: .primaryAction) {
+                Button("Settings", systemImage: "gearshape") {
+                    navigation.select(.general)
+                }
+                .labelStyle(.iconOnly)
+                .accessibilityIdentifier("open-compact-settings")
+                .help("Settings (⌘,)")
+            }
+            .sharedBackgroundVisibility(.hidden)
+        }
+    }
+
+    private var classicWindow: some View {
         NavigationSplitView {
             VStack(spacing: 0) {
                 List(selection: pageSelection) {
@@ -201,15 +259,6 @@ struct MainWindowView: View {
                 .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         }
         .frame(minWidth: 860, minHeight: 620)
-        // The cheat-code monitor exists only while the window is open, which
-        // for a menu-bar resident app is a small slice of its life.
-        .onAppear { developer.startListeningForCheatCode() }
-        .onDisappear { developer.stopListeningForCheatCode() }
-        .onChange(of: developer.isUnlocked) { _, unlocked in
-            if !unlocked, navigation.page == .developer {
-                navigation.page = .overview
-            }
-        }
     }
 
     /// Settings stay glued to the bottom of the sidebar, Safari/Finder-style.
@@ -265,7 +314,7 @@ struct MainWindowView: View {
     private var detailContent: some View {
         switch currentPage {
         case .overview:
-            OverviewView(selection: $navigation.page)
+            OverviewView(selection: pageSelection)
         case .rewrite:
             HomeView()
         case .autocomplete:

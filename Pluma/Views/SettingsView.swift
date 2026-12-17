@@ -64,6 +64,7 @@ struct SettingsPageView: View {
     @EnvironmentObject private var capsLock: CapsLockExpander
     @ObservedObject private var navigation = MainNavigation.shared
 
+    @AppStorage(Preferences.classicSidebarKey) private var classicSidebar = false
     @State private var launchAtLogin = LaunchAtLogin.isEnabled
     @State private var launchAtLoginError: String?
     @State private var statusPlacement = Preferences.statusPlacement()
@@ -85,7 +86,8 @@ struct SettingsPageView: View {
             title: destination.title,
             subtitle: destination.subtitle,
             scrollTarget: pageScrollTarget,
-            pageIdentifier: "settings-\(destination.rawValue)"
+            pageIdentifier: "settings-\(destination.rawValue)",
+            showsCompactTitle: true
         ) {
             switch destination {
             case .general:
@@ -158,9 +160,17 @@ struct SettingsPageView: View {
 
     private var generalContent: some View {
         Group {
+            DSToggleRow(
+                title: "Use classic sidebar",
+                detail: "Show the original full window. Turn off to return to Compact.",
+                isOn: $classicSidebar
+            )
+            .accessibilityIdentifier("classic-sidebar-flag")
+            .dsCard()
+
             DSSection(
                 "Caps Lock",
-                detail: "Use Caps Lock as pluma’s shortcut modifier (⇪E rewrite, ⇪Space dictate, and the other factory chords). Hold Caps with a letter for the chord; tap Caps alone for real Caps Lock."
+                detail: "Hold Caps Lock with a shortcut key. Choose below what happens when you tap Caps Lock on its own."
             ) {
                 VStack(spacing: 0) {
                     DSToggleRow(

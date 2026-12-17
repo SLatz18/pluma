@@ -12,6 +12,8 @@ struct HomeView: View {
         GridItem(.flexible(), spacing: 12)
     ]
 
+    @Environment(\.compactWindow) private var compact
+
     var body: some View {
         DSFeaturePage(
             .rewrite,
@@ -20,32 +22,42 @@ struct HomeView: View {
         ) {
             DSContextualBackLink(page: .rewrite)
 
-            AnywhereCard()
+            if compact {
+                CompactTitle(page: .rewrite, shortcut: selectionRewrite.shortcut.display)
+                recipeChoices
+                PlaygroundView()
+                CompactOptions("Shortcuts and clipboard") {
+                    AnywhereCard()
+                    ClipboardFallbackSection()
+                }
+            } else {
+                AnywhereCard()
 
-            DSSection(
-                "Recipe",
-                detail: "Choose recipes in the order they should run."
-            ) {
-                LazyVGrid(columns: columns, spacing: DS.Spacing.medium) {
-                    ForEach(RewriteIntent.allCases) { intent in
-                        RecipeActionCard(
-                            intent: intent,
-                            stepNumber: model.chain.firstIndex(of: intent).map { $0 + 1 }
-                        ) {
-                            model.toggleInChain(intent)
+                DSSection(
+                    "Recipe",
+                    detail: "Choose recipes in the order they should run."
+                ) {
+                    LazyVGrid(columns: columns, spacing: DS.Spacing.medium) {
+                        ForEach(RewriteIntent.allCases) { intent in
+                            RecipeActionCard(
+                                intent: intent,
+                                stepNumber: model.chain.firstIndex(of: intent).map { $0 + 1 }
+                            ) {
+                                model.toggleInChain(intent)
+                            }
                         }
                     }
                 }
+
+                pipelineStrip
+
+                DSSection("Result", detail: "Try the same pipeline before using it in another app.") {
+                    PlaygroundView()
+                        .environmentObject(model)
+                }
+
+                ClipboardFallbackSection()
             }
-
-            pipelineStrip
-
-            DSSection("Result", detail: "Try the same pipeline before using it in another app.") {
-                PlaygroundView()
-                    .environmentObject(model)
-            }
-
-            ClipboardFallbackSection()
 
             DSSharedSettingLink(
                 title: "Writing model",
@@ -109,6 +121,50 @@ struct HomeView: View {
             systemImage: "keyboard"
         )
         .accessibilityLabel("Trigger: press \(selectionRewrite.shortcut.display)")
+    }
+
+
+    private var recipeChoices: some View {
+        VStack(alignment: .leading, spacing: DS.Spacing.small) {
+            HStack {
+                Text("Recipe").font(.body.weight(.semibold))
+                Spacer()
+                Text("Steps run in the order you select them.").font(.callout).foregroundStyle(.secondary)
+            }
+            HStack(spacing: DS.Spacing.small) {
+                ForEach(RewriteIntent.allCases) { intent in
+                    let index = model.chain.firstIndex(of: intent)
+                    Button {
+                        model.toggleInChain(intent)
+                    } label: {
+                        HStack(spacing: 5) {
+                            if let index {
+                                Image(systemName: "\(index + 1).circle.fill")
+                            } else {
+                                Image(systemName: "plus")
+                            }
+                            Text(intent.title)
+                        }
+                        .font(.callout.weight(.medium))
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .foregroundStyle(index == nil ? Color.primary : DS.Compact.accent)
+                        .compactSurface(fill: index == nil ? .clear : DS.Compact.accent.opacity(0.13))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(intent.shortDescription)
+                    .accessibilityIdentifier("recipe-\(intent.rawValue)")
+                    .accessibilityValue(index.map { "Step \($0 + 1)" } ?? "Off")
+                    .contextMenu {
+                        Button("Move earlier") { model.moveInChain(intent, offset: -1) }
+                            .disabled((index ?? 0) == 0)
+                        Button("Move later") { model.moveInChain(intent, offset: 1) }
+                            .disabled(index == nil || index == model.chain.count - 1)
+                    }
+                }
+            }
+        }
     }
 
 }
