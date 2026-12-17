@@ -4,6 +4,39 @@ import XCTest
 @testable import Pluma
 
 final class WritingBarTests: XCTestCase {
+    @MainActor
+    func testPopupContainsTheSuggestionAndShortcutsWithoutASecondWindow() throws {
+        guard let screen = NSScreen.screens.first else { throw XCTSkip("Display required") }
+        let previous = Set(NSApp.windows.map(ObjectIdentifier.init))
+        let overlay = SuggestionOverlayController()
+        defer { overlay.hide() }
+        let anchor = CGPoint(x: screen.frame.midX, y: screen.frame.height / 2)
+        for text in [" selection.", "after the meeting", "a much longer suggestion that should wrap and keep every button easy to read"] {
+            overlay.show(.suggestion(text: text, anchor: anchor), from: .autocomplete, withShortcuts: true)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            let windows = NSApp.windows.filter { !previous.contains(ObjectIdentifier($0)) && $0.isVisible }
+            XCTAssertEqual(windows.count, 1)
+            let bar = try XCTUnwrap(windows.compactMap { $0.contentView as? WritingBarView }.first)
+            XCTAssertTrue(bar.accessibilityLabel()?.contains(text.trimmingCharacters(in: .whitespaces)) == true)
+            XCTAssertGreaterThan(bar.bounds.width, 256)
+            let buttons = bar.subviews.compactMap { $0 as? NSButton }.filter { !$0.isHidden }
+            XCTAssertEqual(buttons.count, 3)
+            for button in buttons {
+                XCTAssertTrue(bar.bounds.contains(button.frame))
+                XCTAssertFalse(button.acceptsFirstResponder)
+            }
+            let bitmap = try XCTUnwrap(bar.bitmapImageRepForCachingDisplay(in: bar.bounds))
+            bar.cacheDisplay(in: bar.bounds, to: bitmap)
+            let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+            let image = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
+            image.name = "Popup " + String(text.count)
+            image.lifetime = .keepAlways
+            add(image)
+            XCTAssertFalse(buttons[0].frame.intersects(buttons[1].frame))
+            XCTAssertFalse(buttons[1].frame.intersects(buttons[2].frame))
+        }
+    }
+
     func testBottomBarStaysOnActiveDisplayAndAvoidsTerminalPrompt() {
         let visible = CGRect(x: -1440, y: 30, width: 1440, height: 850)
         let size = CGSize(width: 256, height: 42)

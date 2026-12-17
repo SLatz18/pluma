@@ -859,10 +859,7 @@ final class AutocompleteCoordinator: ObservableObject {
             return
         }
 
-        // The chip sits just below the caret's line, so it covers nothing the
-        // writer has already put down — which is what lets it appear anywhere in
-        // a line rather than only at the end of one, and what lets it work in
-        // apps that cannot report the geometry drawing inline would need.
+        // The caret picks the display and keeps the popup clear of the active line.
         let proposedAnchor = caret.map { CGPoint(x: $0.rect.minX, y: $0.rect.maxY + 4) }
             ?? FocusedFieldTracker.fieldEdgeAnchor(for: element)
         guard let proposedAnchor else {
@@ -879,12 +876,10 @@ final class AutocompleteCoordinator: ObservableObject {
         )
         activeSuggestionTopLeftY = anchor.y
         // Detached from the writer's line, a completion has to read as a word.
-        // Inline, "documenta" followed by "tion" is obvious; on a chip below the
-        // line, a lone "tion" is a puzzle — so the chip shows the whole word and
-        // still inserts only the part that is missing.
+        // Show the whole word in the popup, inserting just the missing suffix.
         overlay.show(
             .suggestion(text: chipText(for: suggestion), anchor: anchor),
-            from: .autocomplete, withShortcuts: inlineSuggestions
+            from: .autocomplete, withShortcuts: true
         )
     }
 

@@ -1,7 +1,7 @@
 import AppKit
 
-// A separate nonactivating window keeps the controls at the bottom of the
-// writer's display while the text window follows the insertion point.
+// The popup shares one nonactivating window with its controls. Writers
+// who choose inline suggestions see only the controls in this window.
 private final class WritingPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
@@ -12,6 +12,7 @@ final class WritingBar {
     enum Action: Equatable { case word, all, dismiss }
     enum Mode: Equatable {
         case completion
+        case suggestion(String)
         case listening
         case thinking
         case notice(symbol: String, message: String, tone: OverlayTone)
@@ -147,10 +148,31 @@ final class WritingBarView: NSView {
     private(set) var elapsed = "0:00"
     private static let rose = NSColor(srgbRed: 1, green: 0.44, blue: 0.6, alpha: 1)
     override var isFlipped: Bool { true }
+    private static let suggestionFont = NSFont.systemFont(ofSize: 14, weight: .medium)
+    private static let suggestionAttributes: [NSAttributedString.Key: Any] = [
+        .font: suggestionFont, .foregroundColor: NSColor.white
+    ]
+    private static let measureOptions: NSString.DrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
+
+    // A short offer fits beside the shortcuts. Give longer phrases their
+    // own row so the writer can see the entire offer before accepting it.
     override var fittingSize: NSSize {
         let w: CGFloat
         switch mode {
         case .completion: w = 256
+        case .suggestion(let text):
+            let string = text as NSString
+            let width = ceil(string.size(withAttributes: Self.suggestionAttributes).width)
+            if width <= 260 && !text.contains(where: \.isNewline) {
+                w = 276 + width
+            } else {
+                let textWidth = min(408, max(266, width))
+                let measured = string.boundingRect(
+                    with: CGSize(width: textWidth, height: .greatestFiniteMagnitude),
+                    options: Self.measureOptions, attributes: Self.suggestionAttributes
+                )
+                return NSSize(width: textWidth + 62, height: 58 + ceil(measured.height))
+            }
         case .listening: w = 176
         case .thinking: w = 192
         case .notice(_, let message, _):
@@ -173,16 +195,21 @@ final class WritingBarView: NSView {
     func configure(_ mode: WritingBar.Mode, onAction: @escaping (WritingBar.Action) -> Void) {
         self.mode = mode
         self.onAction = onAction
-        word.isHidden = mode != .completion
-        all.isHidden = word.isHidden
+        word.isHidden = true
         close.isHidden = false
         let label: String
         switch mode {
-        case .completion: label = "Autocomplete"
+        case .completion:
+            label = "Autocomplete"
+            word.isHidden = false
+        case .suggestion(let text):
+            label = "Autocomplete, " + text
+            word.isHidden = false
         case .thinking: label = "Finding words"
         case .listening: label = "Listening"
         case .notice(_, let message, _): label = message; close.isHidden = true
         }
+        all.isHidden = word.isHidden
         close.setAccessibilityLabel(mode == .listening ? "Cancel dictation" : "Dismiss")
         setAccessibilityLabel(label)
         needsLayout = true
@@ -203,9 +230,10 @@ final class WritingBarView: NSView {
 
     override func layout() {
         super.layout()
-        word.frame = NSRect(x: 39, y: 3, width: 82, height: 36)
-        all.frame = NSRect(x: 137, y: 3, width: 79, height: 36)
-        close.frame = NSRect(x: bounds.width - 35, y: 4, width: 30, height: 34)
+        let row = bounds.height - 42
+        word.frame = NSRect(x: bounds.width - 217, y: row + 3, width: 82, height: 36)
+        all.frame = NSRect(x: bounds.width - 119, y: row + 3, width: 79, height: 36)
+        close.frame = NSRect(x: bounds.width - 35, y: row + 4, width: 30, height: 34)
     }
 
     fileprivate static func drawLabel(_ text: String, in rect: CGRect, size: CGFloat, mono: Bool = false) {
@@ -228,7 +256,7 @@ final class WritingBarView: NSView {
         path.stroke()
         func divider(_ x: CGFloat) {
             NSColor.white.withAlphaComponent(0.22).setFill()
-            NSRect(x: x, y: 13, width: 1, height: 16).fill()
+            NSRect(x: x, y: bounds.height - 29, width: 1, height: 16).fill()
         }
         func symbol(_ name: String, _ color: NSColor) {
             guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
@@ -239,10 +267,21 @@ final class WritingBarView: NSView {
                                   width: size.width, height: size.height))
         }
         switch mode {
-        case .completion:
+        case .completion, .suggestion:
             symbol("character.cursor.ibeam", NSColor(srgbRed: 0.77, green: 0.75, blue: 1, alpha: 1))
-            divider(128)
-            divider(218)
+            if case .suggestion(let text) = mode {
+                if bounds.height > 42 {
+                    (text as NSString).draw(
+                        with: CGRect(x: 40, y: 12, width: bounds.width - 62, height: bounds.height - 54),
+                        options: Self.measureOptions, attributes: Self.suggestionAttributes
+                    )
+                } else {
+                    Self.drawLabel(text, in: CGRect(x: 40, y: 0, width: bounds.width - 273, height: 42), size: 14)
+                    divider(bounds.width - 222)
+                }
+            }
+            divider(bounds.width - 128)
+            divider(bounds.width - 38)
         case .listening:
             Self.rose.setFill()
             NSBezierPath(ovalIn: NSRect(x: 15, y: 17, width: 8, height: 8)).fill()

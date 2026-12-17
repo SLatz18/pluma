@@ -9,6 +9,7 @@ final class SelectionRewriteController: ObservableObject {
 
     private let defaults: UserDefaults
     private let hotkey = HotkeyManager()
+    private let dragTracker = RexDragTracker()
     private let overlay: SuggestionOverlayController
     private let feedback: RewriteFeedbackController
 
@@ -21,6 +22,9 @@ final class SelectionRewriteController: ObservableObject {
         self.overlay = overlay
         self.feedback = feedback
         shortcut = Preferences.globalShortcut(from: defaults)
+        if !PlumaApp.isRunningTests {
+            dragTracker.start { [weak self] in self?.shortcut.keyCode }
+        }
         hotkey.onPress = { [weak self] slot in
             guard slot == .rewriteSelection else { return }
             Task { @MainActor [weak self] in
@@ -69,15 +73,26 @@ final class SelectionRewriteController: ObservableObject {
         shortcutConflict = nil
     }
 
-    private func settledSelection() async -> (AXUIElement, String)? {
-        let app = NSWorkspace.shared.frontmostApplication?.processIdentifier
+    private func settledSelection() async -> (AXUIElement, String, Bool)? {
+        guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
         for attempt in 0...3 {
-            guard !Task.isCancelled, let app,
-                  app == NSWorkspace.shared.frontmostApplication?.processIdentifier else { return nil }
+            guard !Task.isCancelled,
+                  app.processIdentifier == NSWorkspace.shared.frontmostApplication?.processIdentifier else { return nil }
             if let element = AXFocus.focusedElement() {
                 guard !AXFocus.isSecureTextField(element) else { return nil }
                 if let text = AXFocus.selectedText(of: element), TextEnvelope(text) != nil {
-                    return (element, text)
+                    return (element, text, RexSelection.isTerminal(element, app: app))
+                }
+                if RexSelection.isTerminal(element, app: app) {
+                    if let text = dragTracker.selectedText(in: element) {
+                        DebugLog.log("rewrite: Rex drag")
+                        return (element, text, true)
+                    }
+                    if let text = await RexSelection.read(from: element, app: app) {
+                        DebugLog.log("rewrite: Rex Copy")
+                        return (element, text, true)
+                    }
+                    return nil
                 }
             }
             if attempt < 3 { try? await Task.sleep(for: .milliseconds(50)) }
@@ -97,12 +112,13 @@ final class SelectionRewriteController: ObservableObject {
 
         isWorking = true
         defer { isWorking = false }
-        guard let (element, selectedText) = await settledSelection() else {
+        guard let (element, selectedText, copyOnly) = await settledSelection() else {
             DebugLog.log("rewrite: no focused element with a text selection")
             flash(systemImage: "text.cursor", message: "Select some text first")
             return
         }
         let originalRange = AXTextInsertion.selectedRange(of: element, expectedText: selectedText)
+        let clipboardVersion = copyOnly ? NSPasteboard.general.changeCount : nil
 
         let chain = Preferences.chain(from: defaults)
         guard !chain.isEmpty else {
@@ -144,7 +160,10 @@ final class SelectionRewriteController: ObservableObject {
             )
             try Task.checkCancellation()
             func selectionMatches() -> Bool {
-                AXTextInsertion.matchesSelection(in: element, text: selectedText, range: originalRange)
+                // A captured terminal selection is an immutable source. Only
+                // Copy is offered, so no edit can target a different selection.
+                if copyOnly { return true }
+                return AXTextInsertion.matchesSelection(in: element, text: selectedText, range: originalRange)
             }
             guard AXFocus.stillFocused(element), selectionMatches() else {
                 flash(systemImage: "text.cursor", message: "Selection changed. Select the text again.")
@@ -161,9 +180,32 @@ final class SelectionRewriteController: ObservableObject {
             AXUIElementGetPid(element, &pid)
             let confirmed = await feedback.confirmSelection(
                 original: selectedText, revised: output, pipeline: pipeline, selection: selection, pid: pid,
-                isCurrent: { AXFocus.stillFocused(element) && selectionMatches() }
+                copyOnly: copyOnly, isCurrent: { AXFocus.stillFocused(element) && selectionMatches() }
             )
             guard confirmed, !Task.isCancelled, AXFocus.stillFocused(element), selectionMatches() else { return }
+            if let clipboardVersion {
+                let board = NSPasteboard.general
+                guard board.changeCount == clipboardVersion else {
+                    flash(systemImage: "clipboard", message: "Clipboard changed. Try again.")
+                    return
+                }
+                let previous = PasteboardSnapshot(board)
+                guard previous.isComplete, board.changeCount == clipboardVersion,
+                      PasteboardSnapshot.replaceString(output, on: board, rollbackTo: previous) else {
+                    flash(systemImage: "clipboard", message: "Couldn’t copy the rewrite")
+                    return
+                }
+                let copied = board.changeCount
+                feedback.showResult(
+                    original: selectedText, revised: output, pipeline: pipeline,
+                    destination: "Copied rewrite", pasteHint: true,
+                    onUndo: {
+                        guard board.changeCount == copied else { return .contentChanged }
+                        return previous.restore(to: board) ? .restored : .unavailable
+                    }
+                )
+                return
+            }
             if await AXTextInsertion.insert(output, into: element, selectionMatches: selectionMatches) {
                 DebugLog.log("rewrite inserted OK")
                 feedback.showResult(

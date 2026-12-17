@@ -320,6 +320,62 @@ final class ClipboardFallbackTests: XCTestCase {
         XCTAssertTrue(debouncer.shouldFire())
     }
 
+    @MainActor
+    func testRexMouseHighlightWithEmptyAXSelectionUsesOnlyFreshCopyAndRestoresRichData() async throws {
+        let board = makePasteboard(containing: "old clipboard")
+        defer { board.releaseGlobally() }
+        let rich = Data(#"{\rtf1\ansi old clipboard}"#.utf8)
+        board.setData(rich, forType: .rtf)
+        let selected = "some words 👋"
+        let captured = await RexSelection.capture(on: board, isCurrent: { true }) {
+            board.clearContents()
+            return board.setString(selected, forType: .string)
+        }
+        XCTAssertEqual(captured, selected)
+        XCTAssertEqual(board.string(forType: .string), "old clipboard")
+        XCTAssertEqual(board.data(forType: .rtf), rich)
+    }
+
+    @MainActor
+    func testRexNeverUsesStaleClipboardOrCopiesAfterFocusChange() async {
+        let board = makePasteboard(containing: "unrelated words")
+        defer { board.releaseGlobally() }
+        let original = board.changeCount
+        let unavailable = await RexSelection.capture(on: board, isCurrent: { true }) { false }
+        XCTAssertNil(unavailable)
+        let unchanged = await RexSelection.capture(on: board, isCurrent: { true }) { true }
+        XCTAssertNil(unchanged)
+        let lost = await RexSelection.capture(on: board, isCurrent: { false }) {
+            XCTFail("Focus already changed")
+            return true
+        }
+        XCTAssertNil(lost)
+        XCTAssertEqual(board.changeCount, original)
+        var focused = true
+        let moved = await RexSelection.capture(on: board, isCurrent: { focused }) {
+            board.clearContents()
+            focused = false
+            return board.setString("fixture", forType: .string)
+        }
+        XCTAssertNil(moved)
+        XCTAssertEqual(board.string(forType: .string), "unrelated words")
+    }
+
+    @MainActor
+    func testRexNeverRestoresOverAnotherCopy() async {
+        let board = makePasteboard(containing: "old")
+        defer { board.releaseGlobally() }
+        let captured = await RexSelection.capture(on: board, isCurrent: { true }) {
+            for text in ["selection", "newer"] {
+                board.clearContents()
+                board.setString(text, forType: .string)
+            }
+            return true
+        }
+        XCTAssertNil(captured)
+        XCTAssertEqual(board.string(forType: .string), "newer")
+    }
+
     // MARK: - Helpers
 
     private func makeDefaults() -> (UserDefaults, String) {
@@ -451,6 +507,21 @@ final class RewritePreviewTests: XCTestCase {
             }
         )
         feedback.dismiss()
+    }
+
+    func testReadonlyTerminalOffersCopyAndNeverPromisesReplacement() async {
+        let feedback = RewriteFeedbackController()
+        let confirmed = await feedback.confirmSelection(
+            original: original, revised: revised, pipeline: "Shorten", selection: selection, pid: nil,
+            copyOnly: true, isCurrent: { true },
+            showPanel: { panel in
+                defer { feedback.dismiss() }
+                let buttons = panel.contentView?.subviews.compactMap { $0 as? NSButton } ?? []
+                XCTAssertFalse(buttons.contains { $0.title.hasPrefix("Replace") })
+                buttons.first { $0.title.hasPrefix("Copy") }?.performClick(nil)
+            }
+        )
+        XCTAssertTrue(confirmed)
     }
 
     func testOriginalPreviewAndLongTextLayout() async throws {

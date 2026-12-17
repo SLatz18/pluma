@@ -30,10 +30,10 @@ struct FocusedFieldSnapshot {
         let currentLine = lastLine(in: prefix[...])
         var line = currentLine
         while true {
-            if line.hasPrefix("› ") {
+            if line.hasPrefix("› ") || line.hasPrefix("❯ ") {
                 return String(prefix[line.dropFirst(2).startIndex...])
             }
-            if line == "›" { return "" }
+            if line == "›" || line == "❯" { return "" }
             guard line.hasPrefix("  "), line.startIndex > prefix.startIndex else {
                 return String(currentLine)
             }

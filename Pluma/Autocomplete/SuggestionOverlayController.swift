@@ -373,7 +373,7 @@ final class SuggestionOverlayController {
                 guard let self, self.barMode == mode, self.hideGeneration == generation else { return }
                 switch mode {
                 case .listening: self.onCancelListening?()
-                case .completion, .thinking: self.onCompletionAction?(action)
+                case .completion, .suggestion, .thinking: self.onCompletionAction?(action)
                 case .notice: break
                 }
             }
@@ -483,7 +483,12 @@ final class SuggestionOverlayController {
 
         case let .suggestion(text):
             guard let anchor = presentation.anchor else { return }
-            if withShortcuts && owner == .autocomplete { mode = .completion }
+            if withShortcuts && owner == .autocomplete {
+                mode = .suggestion(text.trimmingCharacters(in: .whitespacesAndNewlines))
+                lastPillTopLeftAnchor = nil
+                retireTextWindow()
+                return
+            }
             pill.showSuggestion(text)
             animatesNextFrameChange = isPillHandover
             present(

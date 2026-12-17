@@ -173,6 +173,7 @@
 		F6FB26AA362A62E167875D27 /* AISettingsContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = A68E6E8DD73EE4E4DCEB159C /* AISettingsContent.swift */; };
 		F7DDF7526B4333FB17428F3E /* DeveloperMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B10A4C7CBC5DAC3043998BC /* DeveloperMode.swift */; };
 		F8E4BF413AB855EE9D9944D9 /* DeveloperView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0255A672ABFD82E8EDE4960 /* DeveloperView.swift */; };
+		FCEC37A8A692B48D885C5530 /* RexSelection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E1289E5B4A26F5919BE633C /* RexSelection.swift */; };
 		FE7071AC2166A607319B3D7D /* WordDiffer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29413A380FD0186C71C0502D /* WordDiffer.swift */; };
 		FFC79CBCF1B365EB78846D96 /* OpenAICredentialsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2E4B9F95D678D3017E08ED5 /* OpenAICredentialsTests.swift */; };
 /* End PBXBuildFile section */
@@ -250,6 +251,7 @@
 		4B505BEF2FD6A3E0CEB98027 /* CapsLockExpander.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CapsLockExpander.swift; sourceTree = "<group>"; };
 		4CB23F340ADA2220ABF9EE65 /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeView.swift; sourceTree = "<group>"; };
 		4CF01870C0661C36A0BC849A /* CapsLockStateMachine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CapsLockStateMachine.swift; sourceTree = "<group>"; };
+		4E1289E5B4A26F5919BE633C /* RexSelection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RexSelection.swift; sourceTree = "<group>"; };
 		4E817CCD638C8DB85D4DC594 /* GhostTextGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GhostTextGeometry.swift; sourceTree = "<group>"; };
 		502D2739532510352AC8B13C /* PromptABRunnerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PromptABRunnerTests.swift; sourceTree = "<group>"; };
 		511245ACBCCAC386B612DB8C /* DictationController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DictationController.swift; sourceTree = "<group>"; };
@@ -440,6 +442,7 @@
 				6B52EADC89E95DF93CA55BE0 /* PromptOverrides.swift */,
 				5140C9E93B800CBAFC626E5F /* RewriteServiceProvider.swift */,
 				9F7BE0B5A1CFEC17A07C571C /* RewriteViewModel.swift */,
+				4E1289E5B4A26F5919BE633C /* RexSelection.swift */,
 				C2CEC9FE99301C4DFDC18291 /* SyntheticEventMarker.swift */,
 				C665AB90507A3053E945A917 /* TextEnvelope.swift */,
 				C157B4402DB2356E962B8ADF /* Permissions */,
@@ -966,6 +969,7 @@
 				2C1261701D0E841A8A79EA3C /* RewriteServiceProvider.swift in Sources */,
 				CBFDDB1928750E21308CF0DC /* RewriteTimeouts.swift in Sources */,
 				90F554E8FBE087EF603211F7 /* RewriteViewModel.swift in Sources */,
+				FCEC37A8A692B48D885C5530 /* RexSelection.swift in Sources */,
 				60D59E99C4508A42B453FE4D /* ScreenContextProvider.swift in Sources */,
 				A8F460257882317766A12FEC /* SelectionRewriteController.swift in Sources */,
 				3BB108A03F8B645D5BFE052F /* SettingsView.swift in Sources */,

@@ -2,7 +2,7 @@ import XCTest
 @testable import Pluma
 
 // The choice between drawing suggestions into the writer's line and showing them
-// on a chip below it. The default matters: inline needs geometry only some apps
+// in the popup. The default matters: inline needs geometry only some apps
 // report, and getting it wrong is visible on every keystroke.
 final class SuggestionPresentationTests: XCTestCase {
     private var defaults: UserDefaults!
@@ -23,6 +23,13 @@ final class SuggestionPresentationTests: XCTestCase {
 
     func testInlineWithShortcutsIsTheDefault() {
         XCTAssertTrue(Preferences.inlineSuggestions(from: defaults))
+    }
+
+    func testAutocompletePopupLeavesThePreviousDictationStyleAlone() {
+        defaults.set(true, forKey: Preferences.inlineSuggestionsKey)
+        Preferences.setInlineSuggestions(false, to: defaults)
+        XCTAssertFalse(Preferences.inlineSuggestions(from: defaults))
+        XCTAssertTrue(Preferences.inlineDictation(from: defaults))
     }
 
     func testInlineCanBeTurnedOnAndOff() {

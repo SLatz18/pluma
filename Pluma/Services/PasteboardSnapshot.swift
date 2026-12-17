@@ -3,14 +3,20 @@ import AppKit
 struct PasteboardSnapshot {
     private let itemData: [[NSPasteboard.PasteboardType: Data]]
 
+    let isComplete: Bool
+
     init(_ pasteboard: NSPasteboard) {
-        itemData = pasteboard.pasteboardItems?.map { item in
+        let items = pasteboard.pasteboardItems ?? []
+        let data = items.map { item in
             Dictionary(
                 uniqueKeysWithValues: item.types.compactMap { type in
                     item.data(forType: type).map { (type, $0) }
                 }
             )
-        } ?? []
+        }
+        itemData = data
+        isComplete = items.isEmpty ? (pasteboard.types ?? []).isEmpty
+            : zip(items, data).allSatisfy { !$1.isEmpty && $0.types.count == $1.count }
     }
 
     @discardableResult

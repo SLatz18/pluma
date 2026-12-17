@@ -32,6 +32,7 @@ final class AutocompleteCoordinatorTests: XCTestCase {
         let draft = "👋 status\r\n› Could you check"
         XCTAssertEqual(prefix(draft + " this?\nfooter", caret: draft.utf16.count), "Could you check")
         XCTAssertEqual(prefix("› stale", caret: 80), "")
+        XCTAssertEqual(prefix("output\n❯ draft in the other prompt"), "draft in the other prompt")
     }
 
     func testStaleOrSelectedRangesCannotValidateAnOffer() {

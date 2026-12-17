@@ -44,6 +44,7 @@ enum Preferences {
     static let developerModeEnabledKey = "pluma.developerModeEnabled"
     static let logLevelKey = "pluma.logLevel"
     static let inlineSuggestionsKey = "pluma.inlineSuggestions"
+    static let inlineCompletionsKey = "pluma.inlineCompletions"
     static let spellCorrectionEnabledKey = "pluma.spellCorrectionEnabled"
     static let spellCorrectionEngineKey = "pluma.spellCorrectionEngine"
     static let spellMemoryEnabledKey = "pluma.spellMemoryEnabled"
@@ -287,18 +288,18 @@ enum Preferences {
         defaults.set(shortcut.display, forKey: draftShortcutDisplayKey)
     }
 
-    // Off by default: drawing the suggestion into the writer's own line needs the
-    // exact glyph origin, baseline, and font of the field it is landing in, and
-    // only well-behaved AppKit apps report all three. Everywhere else it is
-    // approximations stacked on approximations and it shows. The chip below the
-    // caret only needs to know roughly where the caret is, which every app
-    // manages, so that is what ships.
-    static func inlineSuggestions(from defaults: UserDefaults = .standard) -> Bool {
+    // This setting used to control both live transcripts and completions.
+    // Keep each writer's appearance until they change autocomplete separately.
+    static func inlineDictation(from defaults: UserDefaults = .standard) -> Bool {
         defaults.object(forKey: inlineSuggestionsKey) as? Bool ?? true
     }
 
+    static func inlineSuggestions(from defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: inlineCompletionsKey) as? Bool ?? inlineDictation(from: defaults)
+    }
+
     static func setInlineSuggestions(_ inline: Bool, to defaults: UserDefaults = .standard) {
-        defaults.set(inline, forKey: inlineSuggestionsKey)
+        defaults.set(inline, forKey: inlineCompletionsKey)
     }
 
     // On by default: local NSSpellChecker only, and the chip already looks like

@@ -881,12 +881,9 @@ final class DictationController: ObservableObject {
             return
         }
 
-        // Follows the same setting suggestions do. Dictation and autocomplete
-        // speak from the same pill in the same place, so one of them drawing
-        // into the line while the other sat below it would read as two features
-        // that had never met.
+        // Changing the autocomplete popup should not move a live transcript.
         guard
-            !liveText.isEmpty, Preferences.inlineSuggestions(from: defaults),
+            !liveText.isEmpty, Preferences.inlineDictation(from: defaults),
             let caret, ghostEligibility.allows(caret),
             SuggestionOverlayController.hasInlineRoom(
                 at: caret, field: savedElement.flatMap { FocusedFieldTracker.frame(of: $0) }

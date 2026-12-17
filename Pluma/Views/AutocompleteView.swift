@@ -63,7 +63,7 @@ struct AutocompleteView: View {
                     DSRowDivider()
                     DSToggleRow(
                         title: "Draw suggestions in the line",
-                        detail: "Show gray text at the caret and shortcuts at the bottom of the screen. If the editor can’t place text inline, a chip appears below the line.",
+                        detail: "Show gray text at the caret. Turn this off to see the suggested words and shortcuts together in the bottom popup.",
                         isOn: $coordinator.inlineSuggestions,
                         disabled: !coordinator.isPermissionGranted
                     )

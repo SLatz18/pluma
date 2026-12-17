@@ -185,7 +185,7 @@ private class RewriteCard: NSView {
 }
 
 private final class RewritePreviewView: RewriteCard {
-    init(original: String, revised: String, pipeline: String, shortcuts: Bool,
+    init(original: String, revised: String, pipeline: String, shortcuts: Bool, copyOnly: Bool,
          decide: @escaping (Bool) -> Void) {
         let width: CGFloat = revised.count > 80 || revised.contains("\n") ? 388 : 285
         let body = NSTextField(wrappingLabelWithString: revised)
@@ -230,11 +230,12 @@ private final class RewritePreviewView: RewriteCard {
             decide(false)
         }
         keep.toolTip = shortcuts ? "Keep original (Esc)" : "Keep original"
-        let apply = button(shortcuts ? "Replace ↵" : "Replace",
+        let verb = copyOnly ? "Copy" : "Replace"
+        let apply = button(shortcuts ? verb + " ↵" : verb,
                            frame: CGRect(x: width - 97, y: footerY, width: 82, height: 26), primary: true) {
             decide(true)
         }
-        apply.setAccessibilityLabel("Replace selection")
+        apply.setAccessibilityLabel(copyOnly ? "Copy rewrite" : "Replace selection")
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -471,7 +472,7 @@ final class RewriteFeedbackController {
 
     func confirmSelection(
         original: String, revised: String, pipeline: String, selection: CGRect, pid: pid_t?,
-        isCurrent: @escaping @MainActor () -> Bool,
+        copyOnly: Bool = false, isCurrent: @escaping @MainActor () -> Bool,
         showPanel: (NSPanel) -> Void = { $0.orderFrontRegardless() }
     ) async -> Bool {
         dismiss()
@@ -488,7 +489,7 @@ final class RewriteFeedbackController {
                 }
                 let view = RewritePreviewView(
                     original: original, revised: revised, pipeline: pipeline,
-                    shortcuts: keys != nil || pid == nil, decide: decide
+                    shortcuts: keys != nil || pid == nil, copyOnly: copyOnly, decide: decide
                 )
                 let size = view.frame.size
                 panel.contentView = view
