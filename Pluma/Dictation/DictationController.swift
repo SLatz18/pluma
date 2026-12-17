@@ -20,15 +20,16 @@ final class DictationController: ObservableObject {
     @Published private(set) var isMicPermitted: Bool
     @Published private(set) var liveText = ""
     @Published private(set) var shortcutConflict: String?
+    @Published private(set) var draftShortcutConflict: String?
 
     @Published var isEnabled: Bool {
         didSet {
             defaults.set(isEnabled, forKey: Preferences.dictationEnabledKey)
             guard isEnabled != oldValue else { return }
             if isEnabled {
-                hotkey.register(shortcut, in: .dictation)
+                shortcutConflict = hotkey.register(shortcut, in: .dictation)
                 if draftReplyEnabled {
-                    hotkey.register(draftShortcut, in: .draftReply)
+                    draftShortcutConflict = hotkey.register(draftShortcut, in: .draftReply)
                 }
                 Task { await prepare() }
             } else {
@@ -55,7 +56,7 @@ final class DictationController: ObservableObject {
             Preferences.setDraftReplyEnabled(draftReplyEnabled, to: defaults)
             guard draftReplyEnabled != oldValue else { return }
             if draftReplyEnabled && isEnabled {
-                hotkey.register(draftShortcut, in: .draftReply)
+                draftShortcutConflict = hotkey.register(draftShortcut, in: .draftReply)
             } else {
                 hotkey.unregisterHotKey(.draftReply)
             }
@@ -203,9 +204,9 @@ final class DictationController: ObservableObject {
         }
 
         if isEnabled {
-            hotkey.register(shortcut, in: .dictation)
+            shortcutConflict = hotkey.register(shortcut, in: .dictation)
             if draftReplyEnabled {
-                hotkey.register(draftShortcut, in: .draftReply)
+                draftShortcutConflict = hotkey.register(draftShortcut, in: .draftReply)
             }
             Task { await prepare() }
         }
@@ -239,13 +240,11 @@ final class DictationController: ObservableObject {
     private func reloadShortcutsFromPreferences() {
         let updated = Preferences.dictationShortcut(from: defaults)
         let updatedDraft = Preferences.draftShortcut(from: defaults)
-        shortcut = updated
-        draftShortcut = updatedDraft
-        guard isEnabled else { return }
-        hotkey.register(updated, in: .dictation)
-        if draftReplyEnabled {
-            hotkey.register(updatedDraft, in: .draftReply)
-        }
+        shortcutConflict = isEnabled ? hotkey.register(updated, in: .dictation) : nil
+        if shortcutConflict == nil { shortcut = updated }
+        draftShortcutConflict = isEnabled && draftReplyEnabled
+            ? hotkey.register(updatedDraft, in: .draftReply) : nil
+        if draftShortcutConflict == nil { draftShortcut = updatedDraft }
     }
 
     private static func makeEngine(
@@ -288,27 +287,29 @@ final class DictationController: ObservableObject {
             shortcutConflict = conflict
             return
         }
+        if isEnabled, let failure = hotkey.register(newShortcut, in: .dictation) {
+            shortcutConflict = failure
+            return
+        }
         shortcutConflict = nil
         shortcut = newShortcut
         Preferences.saveDictationShortcut(newShortcut, to: defaults)
-        if isEnabled {
-            hotkey.register(newShortcut, in: .dictation)
-        }
     }
 
     func recordDraftShortcut(_ newShortcut: GlobalShortcut) {
         if let conflict = Preferences.conflictMessage(
             for: newShortcut, ignoring: .draftReply, from: defaults
         ) {
-            shortcutConflict = conflict
+            draftShortcutConflict = conflict
             return
         }
-        shortcutConflict = nil
+        if isEnabled && draftReplyEnabled, let failure = hotkey.register(newShortcut, in: .draftReply) {
+            draftShortcutConflict = failure
+            return
+        }
+        draftShortcutConflict = nil
         draftShortcut = newShortcut
         Preferences.saveDraftShortcut(newShortcut, to: defaults)
-        if isEnabled && draftReplyEnabled {
-            hotkey.register(newShortcut, in: .draftReply)
-        }
     }
 
     func clearShortcutConflict() {
@@ -347,11 +348,8 @@ final class DictationController: ObservableObject {
             await prepare()
             return
         }
-        guard let element = AXFocus.focusedElement() else {
-            flash(systemImage: "text.cursor", message: "Click into a text field first")
-            return
-        }
-
+        // Reserve the session before the first suspension so a key-up
+        // during browser focus resolution cannot leave the mic running.
         sessionID += 1
         let session = sessionID
         sessionMode = mode
@@ -359,6 +357,14 @@ final class DictationController: ObservableObject {
         isStarting = true
         stopRequested = false
         pressedAt = .now
+        let focused = await AXFocus.settledElement()
+        guard session == sessionID, isSessionActive else { return }
+        guard let element = focused, !stopRequested, isEnabled else {
+            let needsField = focused == nil && !stopRequested
+            resetSession()
+            if needsField { flash(systemImage: "text.cursor", message: "Click into a text field first") }
+            return
+        }
         savedElement = element
 
         // Kick off the thread capture while the mic is still warming up, so it
@@ -411,7 +417,7 @@ final class DictationController: ObservableObject {
             return
         }
 
-        guard session == sessionID else { return }
+        guard session == sessionID, isSessionActive else { return }
         isStarting = false
 
         // The key may have been released while the mic and OCR were coming up.
@@ -462,7 +468,18 @@ final class DictationController: ObservableObject {
             systemImage: isDrafting ? "arrowshape.turn.up.left" : (cleanupEnabled ? "sparkles" : "waveform")
         )
         let finishStarted = ContinuousClock.Instant.now
-        let transcript = await engine.finish()
+        let session = sessionID
+        let transcript: String
+        do {
+            transcript = try await engine.finish()
+        } catch {
+            guard session == sessionID, isFinishing else { return }
+            let anchor = chipAnchor
+            await cancelSession()
+            flash(systemImage: "exclamationmark.triangle", message: error.localizedDescription,
+                  tone: .failure, at: anchor)
+            return
+        }
         DebugLog.log(
             "dictation transcribed \(transcript.count) chars in "
                 + "\(ContinuousClock.Instant.now - finishStarted)",
@@ -470,7 +487,7 @@ final class DictationController: ObservableObject {
         )
         // Escape can end the session while transcription or the model is still
         // working. Inserting after that would write text the writer cancelled.
-        guard isFinishing else { return }
+        guard session == sessionID, isFinishing else { return }
         guard !transcript.isEmpty else {
             // Cancel first so the notice outlives the session's own hide, but
             // read the anchor before that: this belongs at the caret the writer
@@ -482,7 +499,7 @@ final class DictationController: ObservableObject {
         }
 
         if isDrafting, let draft = await draftReply(intent: transcript) {
-            guard isFinishing else { return }
+            guard session == sessionID, isFinishing else { return }
             await insert(draft)
             return
         }
@@ -500,7 +517,7 @@ final class DictationController: ObservableObject {
                 at: .quiet
             )
         }
-        guard isFinishing else { return }
+        guard session == sessionID, isFinishing else { return }
 
         await insert(DictationTranscript.withoutFragmentPeriod(output))
     }
@@ -583,7 +600,10 @@ final class DictationController: ObservableObject {
     private func insert(_ text: String) async {
         defer { resetSession() }
 
-        guard let element = savedElement else { return }
+        guard let element = savedElement, AXFocus.stillFocused(element) else {
+            flash(systemImage: "text.cursor", message: "Focus changed. Dictation stopped.", tone: .failure)
+            return
+        }
         let insertion = DictationTranscript.insertionText(text, precededBy: savedPrefix)
         guard !insertion.isEmpty else { return }
         DebugLog.log(

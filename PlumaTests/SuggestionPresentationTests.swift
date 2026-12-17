@@ -409,6 +409,8 @@ final class NotchPlacementTests: XCTestCase {
             throw XCTSkip("needs a display")
         }
         let overlay = SuggestionOverlayController()
+        overlay.statusPlacement = { .notch }
+        overlay.companionRunning = { false }
         overlay.show(
             .status(
                 systemImage: "sparkles", message: "Rewriting…", tone: .accent,

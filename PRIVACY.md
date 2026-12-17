@@ -9,8 +9,9 @@ There is no account system, no analytics SDK, and no pluma backend.
   Apple’s on-device Foundation Models. pluma does not send that text to the
   app developer.
 - **Ollama** (optional) sends text only to `http://127.0.0.1:11434` on this
-  Mac. Ollama is a separate process you control; if you enable any Ollama cloud
-  features yourself, that is outside pluma.
+  Mac. Pluma refuses redirects and checks the local catalog before each request.
+  Models need a positive size, digest and format. Pluma excludes remote entries
+  and cloud tags. This relies on the local server accurately reporting its models.
 - **Apple Speech** dictation (default) transcribes on-device. Audio is not
   written to disk and is not transmitted by pluma.
 - **Reader** speaks selected (or clipboard) text with Apple’s on-device

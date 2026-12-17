@@ -22,6 +22,7 @@ enum AXTextInsertion {
         if wrote {
             DebugLog.log("direct AX write had no effect; falling back to paste")
         }
+        guard !Task.isCancelled, AXFocus.stillFocused(element) else { return false }
         return paste(text)
     }
 
@@ -119,24 +120,27 @@ enum AXTextInsertion {
 
     // Paste cycles are burst-aware: rapid sequential accepts must not let one
     // cycle's delayed clipboard restore clobber the next cycle's paste.
-    private static var savedClipboard: String??
+    private static var savedClipboard: PasteboardSnapshot?
+    private static var lastPasteChange: Int?
     private static var restoreTask: Task<Void, Never>?
 
     private static func paste(_ text: String) -> Bool {
         let pasteboard = NSPasteboard.general
-        if savedClipboard == nil {
-            savedClipboard = pasteboard.string(forType: .string)
-        }
-        restoreTask?.cancel()
-        pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
-
         let source = CGEventSource(stateID: .hidSystemState)
         guard
             let keyDown = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: true),
             let keyUp = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: false)
         else { return false }
 
+        if savedClipboard == nil || lastPasteChange != pasteboard.changeCount {
+            savedClipboard = PasteboardSnapshot(pasteboard)
+        }
+        restoreTask?.cancel()
+        guard PasteboardSnapshot.replaceString(text, on: pasteboard, rollbackTo: savedClipboard) else {
+            savedClipboard = nil
+            return false
+        }
+        lastPasteChange = pasteboard.changeCount
         keyDown.flags = .maskCommand
         keyUp.flags = .maskCommand
         // Marked so our own Caps tap and edit monitors leave these alone —
@@ -150,10 +154,10 @@ enum AXTextInsertion {
         restoreTask = Task {
             try? await Task.sleep(for: .milliseconds(600))
             guard !Task.isCancelled else { return }
-            if let saved = savedClipboard, let value = saved {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(value, forType: .string)
+            if lastPasteChange == pasteboard.changeCount {
+                savedClipboard?.restore(to: pasteboard)
             }
+            lastPasteChange = nil
             savedClipboard = nil
         }
         return true

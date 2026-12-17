@@ -137,7 +137,7 @@ struct AutocompleteView: View {
     private var statusColor: Color {
         switch coordinator.activity {
         case .off: .gray
-        case .needsPermission: .orange
+        case .needsPermission, .unavailable: .orange
         case .watching: .green
         case .suggesting: .green
         }
@@ -149,6 +149,8 @@ struct AutocompleteView: View {
             "Autocomplete is off"
         case .needsPermission:
             "Needs Accessibility access to read the field you're typing in"
+        case .unavailable:
+            "Tab to accept is unavailable. Check Accessibility access and retry."
         case .watching:
             "Watching for a text field"
         case .suggesting:

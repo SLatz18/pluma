@@ -67,6 +67,8 @@ final class PermissionCenter: ObservableObject {
     /// far behind. Safe to call more than once.
     func start() {
         guard pollTask == nil else { return }
+        let missing = missingRequired.map(\.rawValue).joined(separator: ",")
+        DebugLog.log("setup: missing required permissions = \(missing.isEmpty ? "none" : missing)", at: .quiet)
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }

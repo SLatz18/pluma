@@ -275,6 +275,14 @@ final class CapsLockExpanderTests: XCTestCase {
     /// Real `hidutil property --get UserKeyMapping` output on macOS 26. Note the
     /// key order: Dst comes first. Reading the pair positionally made every poll
     /// think the mapping was missing and re-apply it every few seconds.
+    func testKeyboardRemapsExcludeOtherHIDServices() throws {
+        let args = CapsLockHIDRemap.propertyArguments
+        XCTAssertEqual(Array(args.prefix(2)), ["property", "--matching"])
+        let json = try XCTUnwrap(args.last?.data(using: .utf8))
+        XCTAssertEqual(try JSONDecoder().decode([String: Int].self, from: json),
+                       ["PrimaryUsagePage": 1, "PrimaryUsage": 6])
+    }
+
     func testParsesDumpWithDstBeforeSrc() {
         let dump = """
         (

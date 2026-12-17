@@ -75,8 +75,10 @@
 			<array>
 				<string>public.utf8-plain-text</string>
 			</array>
+			<key>NSServiceCategory</key>
+			<string>public.text</string>
 			<key>NSServiceDescription</key>
-			<string>Rewrite the selected text with your chosen local writing action.</string>
+			<string>Run your selected recipes in order and return plain text without formatting.</string>
 			<key>NSTimeout</key>
 			<string>30000</string>
 			<key>NSUserData</key>

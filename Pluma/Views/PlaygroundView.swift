@@ -30,10 +30,8 @@ struct PlaygroundView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
-                .disabled(
-                    model.chain.isEmpty
-                        || model.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                )
+                .disabled(!model.canRewrite)
+                .accessibilityLabel(model.isRewriting ? "Rewriting" : model.runLabel)
                 .keyboardShortcut(.return, modifiers: [.command])
                 .help(
                     model.chain.count == 1
@@ -54,6 +52,7 @@ struct PlaygroundView: View {
 
             if let errorMessage = model.errorMessage {
                 Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                    .accessibilityLabel("Rewrite failed. \(errorMessage)")
                     .font(DS.meta)
                     .foregroundStyle(.red)
             }
@@ -73,6 +72,7 @@ struct PlaygroundView: View {
                 .foregroundStyle(.tertiary)
 
             TextEditor(text: text)
+                .accessibilityLabel(title)
                 .font(.body)
                 .scrollContentBackground(.hidden)
                 .padding(10)
@@ -100,6 +100,7 @@ struct PlaygroundView: View {
                         Image(systemName: "arrow.uturn.left")
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Use result as original")
                     .help("Use as original")
 
                     Button {
@@ -108,6 +109,7 @@ struct PlaygroundView: View {
                         Image(systemName: "doc.on.doc")
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Copy result")
                     .help("Copy")
                 }
             }
@@ -129,6 +131,7 @@ struct PlaygroundView: View {
                 .frame(maxWidth: .infinity, alignment: .topLeading)
                 .padding(12)
             }
+            .accessibilityLabel("Rewrite result")
             .frame(maxWidth: .infinity, minHeight: 132)
             .dsInsetSurface()
         }

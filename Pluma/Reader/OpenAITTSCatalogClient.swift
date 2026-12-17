@@ -61,6 +61,7 @@ enum OpenAITTSCatalogClient {
         session: URLSession = .shared
     ) async throws -> [String] {
         var request = URLRequest(url: endpoint)
+        request.timeoutInterval = RewriteTimeouts.serviceRequest
         request.httpMethod = "GET"
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
 

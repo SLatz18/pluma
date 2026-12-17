@@ -8,6 +8,11 @@ import Foundation
 /// reboot. We only add/remove *our* Caps→F18 entry — never wipe the user's
 /// other remaps (Caps→Esc, etc.).
 enum CapsLockHIDRemap {
+    // Limit both the read and the write to keyboard services. Other HID
+    // services can carry different media-key mappings on the same Mac.
+    static let keyboardMatch = #"{"PrimaryUsagePage":1,"PrimaryUsage":6}"#
+    static let propertyArguments = ["property", "--matching", keyboardMatch]
+
     /// Caps Lock HID usage (keyboard page).
     static let capsLockUsage: UInt64 = 0x7000_00039
     /// F18 — no physical key on Apple keyboards.
@@ -90,7 +95,7 @@ enum CapsLockHIDRemap {
     }
 
     private static func currentTable() throws -> Table {
-        let output = try runHidutil(arguments: ["property", "--get", "UserKeyMapping"])
+        let output = try runHidutil(arguments: propertyArguments + ["--get", "UserKeyMapping"])
         return table(fromDump: output)
     }
 
@@ -251,7 +256,7 @@ enum CapsLockHIDRemap {
     }
 
     private static func runHidutil(setJSON: String) throws {
-        _ = try runHidutil(arguments: ["property", "--set", setJSON])
+        _ = try runHidutil(arguments: propertyArguments + ["--set", setJSON])
     }
 
     /// Runs `hidutil` and returns its stdout.
@@ -271,6 +276,12 @@ enum CapsLockHIDRemap {
         process.standardOutput = stdout
         process.standardError = stderr
         try process.run()
+        // Bound the wait even if the HID service itself stops responding.
+        let timeout = DispatchWorkItem {
+            if process.isRunning { process.terminate() }
+        }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 2, execute: timeout)
+        defer { timeout.cancel() }
 
         let errorBox = DataBox()
         let errorDrained = DispatchGroup()

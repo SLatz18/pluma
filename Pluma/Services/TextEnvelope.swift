@@ -19,6 +19,6 @@ struct TextEnvelope: Equatable, Sendable {
     }
 
     func replacingBody(with replacement: String) throws -> String {
-        prefix + (try RewriteRunner.validatedOutput(replacement)) + suffix
+        prefix + (try RewriteRunner.validatedOutput(replacement, original: body)) + suffix
     }
 }

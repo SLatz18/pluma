@@ -321,13 +321,7 @@ final class PermissionGuidePanel: NSPanel {
     // MARK: Content
 
     private func buildContent() {
-        let background = NSVisualEffectView()
-        background.material = .popover
-        background.blendingMode = .behindWindow
-        background.state = .active
-        background.wantsLayer = true
-        background.layer?.cornerRadius = 14
-        background.layer?.masksToBounds = true
+        let background = DS.popoverBackground()
         contentView = background
 
         eyebrow.font = .systemFont(ofSize: 11, weight: .semibold)

@@ -2,6 +2,18 @@ import AppKit
 import SwiftUI
 
 enum PlumaTheme {
+    @MainActor
+    static func popoverBackground() -> NSVisualEffectView {
+        let background = NSVisualEffectView()
+        background.material = .popover
+        background.blendingMode = .behindWindow
+        background.state = .active
+        background.wantsLayer = true
+        background.layer?.cornerRadius = Radius.card
+        background.layer?.masksToBounds = true
+        return background
+    }
+
     enum Spacing {
         static let xSmall: CGFloat = 4
         static let small: CGFloat = 8

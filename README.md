@@ -137,13 +137,24 @@ xcodebuild \
 Install a debug build without needing admin rights:
 
 ```sh
-ditto DerivedData/Build/Products/Debug/Pluma.app ~/Applications/Pluma.app
+./scripts/install-local.sh
 ```
 
-Signing uses a stable **Local Self-Signed** identity so Accessibility grants
-survive rebuilds. Hardened runtime is off for that local identity (library
+The installer verifies the signature and compares the new app’s designated
+requirement with the installed copy. It asks Pluma to quit, waits for exit,
+backs up the old bundle under `~/Library/Application Support/pluma/Updates/`,
+then launches the replacement from `~/Applications/Pluma.app`. If quitting
+fails, the installer leaves the current app in place.
+
+Keep the original **Local Self-Signed** certificate and its private key.
+Recreating a certificate with the same name changes the app’s identity and
+can trigger new permission requests. macOS may still require confirmation.
+For local tests, pass `PLUMA_APP_ID=com.scottlatz.Pluma.TestHost` to xcodebuild
+so the test copy has a separate identity.
+
+Hardened runtime is off for that local identity (library
 validation breaks the test bundle without a Developer ID). Distribution builds
-should use Developer ID + hardened runtime + notarization — see
+should use Developer ID + hardened runtime + notarization. See
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Use it
@@ -154,7 +165,7 @@ should use Developer ID + hardened runtime + notarization — see
 4. Enable Autocomplete / Dictation / Reader from their sidebar pages as needed.
 
 **Edit with pluma** remains available as a macOS Service (right-click →
-Services) for apps where Accessibility insertion misbehaves.
+Services) for apps where Accessibility insertion misbehaves. The Service returns plain text. Use it only where losing formatting such as links or bold text is acceptable.
 
 ## Architecture
 

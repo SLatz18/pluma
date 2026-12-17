@@ -18,6 +18,7 @@ enum OpenAIFileTranscriber {
 
         let boundary = "rewrite-\(UUID().uuidString)"
         var request = URLRequest(url: endpoint)
+        request.timeoutInterval = RewriteTimeouts.serviceRequest
         request.httpMethod = "POST"
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         request.setValue(

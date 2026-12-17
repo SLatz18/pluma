@@ -238,7 +238,7 @@ final class CapsLockExpander: ObservableObject {
     /// `hidutil` and parses its table, so the 3 s poll refreshes it on a
     /// background task and the main actor only reads the cached answer. It can
     /// lag one tick; every apply/clear on this actor updates it directly.
-    private var remapPresentCache = false
+    @Published private(set) var remapPresentCache = false
     private var remapProbeInFlight = false
     private var activityToken: NSObjectProtocol?
     private var workspaceObservers: [NSObjectProtocol] = []
@@ -280,7 +280,7 @@ final class CapsLockExpander: ObservableObject {
     }
 
     func reevaluate() {
-        refreshRemapPresence()
+        defer { refreshRemapPresence() }
         let enabled = Preferences.capsShortcutsEnabled(from: defaults)
         let hyperRunning = Self.hyperAppBundleIDs.contains {
             !NSRunningApplication.runningApplications(withBundleIdentifier: $0).isEmpty

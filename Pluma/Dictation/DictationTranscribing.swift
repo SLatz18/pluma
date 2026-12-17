@@ -20,6 +20,6 @@ protocol DictationTranscribing: AnyObject {
 
     func prepare() async
     func start(contextStrings: @Sendable () async -> [String]) async throws
-    func finish() async -> String
+    func finish() async throws -> String
     func cancel() async
 }

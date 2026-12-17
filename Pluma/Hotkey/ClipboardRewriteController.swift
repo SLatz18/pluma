@@ -53,7 +53,7 @@ final class ClipboardRewriteController: ObservableObject {
             }
         }
         if isEnabled {
-            hotkey.register(shortcut, in: .clipboardRewrite)
+            shortcutConflict = hotkey.register(shortcut, in: .clipboardRewrite)
         }
         NotificationCenter.default.addObserver(
             forName: .capsShortcutsSettingsDidChange,
@@ -68,17 +68,19 @@ final class ClipboardRewriteController: ObservableObject {
 
     private func reloadShortcutFromPreferences() {
         let updated = Preferences.clipboardShortcut(from: defaults)
-        shortcut = updated
-        if isEnabled {
-            hotkey.register(updated, in: .clipboardRewrite)
+        if isEnabled, let failure = hotkey.register(updated, in: .clipboardRewrite) {
+            shortcutConflict = failure
+            return
         }
+        shortcutConflict = nil
+        shortcut = updated
     }
 
     func setEnabled(_ enabled: Bool) {
         isEnabled = enabled
         Preferences.setClipboardFallbackEnabled(enabled, to: defaults)
         if enabled {
-            hotkey.register(shortcut, in: .clipboardRewrite)
+            shortcutConflict = hotkey.register(shortcut, in: .clipboardRewrite)
         } else {
             hotkey.unregisterHotKey(.clipboardRewrite)
         }
@@ -86,12 +88,13 @@ final class ClipboardRewriteController: ObservableObject {
 
     func recordShortcut(_ newShortcut: GlobalShortcut) {
         guard let conflict = Self.conflict(for: newShortcut, defaults: defaults) else {
+            if isEnabled, let failure = hotkey.register(newShortcut, in: .clipboardRewrite) {
+                shortcutConflict = failure
+                return
+            }
             shortcutConflict = nil
             shortcut = newShortcut
             Preferences.saveClipboardShortcut(newShortcut, to: defaults)
-            if isEnabled {
-                hotkey.register(newShortcut, in: .clipboardRewrite)
-            }
             return
         }
         shortcutConflict = conflict

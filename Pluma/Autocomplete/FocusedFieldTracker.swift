@@ -27,6 +27,7 @@ final class FocusedFieldTracker {
     private var observedElement: AXUIElement?
     private var frontmostObserver: NSObjectProtocol?
     private var running = false
+    private var focusRetry: Task<Void, Never>?
 
     // ComboBox covers rich web composers like Slack's, which report the
     // editable role as AXComboBox while still exposing value + selection.
@@ -87,6 +88,7 @@ final class FocusedFieldTracker {
         }
 
         detachFromApp()
+        onSnapshot?(nil)
 
         var observer: AXObserver?
         let callback: AXObserverCallback = { _, element, notification, refcon in
@@ -127,6 +129,7 @@ final class FocusedFieldTracker {
                 .defaultMode
             )
         }
+        focusRetry?.cancel()
         appObserver = nil
         observedPID = 0
         observedElement = nil
@@ -137,13 +140,29 @@ final class FocusedFieldTracker {
         case kAXFocusedUIElementChangedNotification:
             focusChanged()
         case kAXValueChangedNotification, kAXSelectedTextChangedNotification:
+            // Notifications can arrive from fields observed earlier in a tab.
+            guard let observedElement, CFEqual(element, observedElement) else { return }
             publishSnapshot(from: element)
         default:
             break
         }
     }
 
-    private func focusChanged() {
+    // Re-read current focus, never a cached editor. Web fields often expose
+    // their container briefly before the actual text control appears.
+    private func retryFocus(_ attempt: Int) {
+        guard attempt < 3 else { return }
+        let pid = observedPID
+        focusRetry = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(50 * (attempt + 1)))
+            guard !Task.isCancelled, let self, running, observedPID == pid,
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return }
+            focusChanged(attempt: attempt + 1)
+        }
+    }
+
+    private func focusChanged(attempt: Int = 0) {
+        focusRetry?.cancel()
         guard observedPID != 0 else { return }
         let appElement = AXUIElementCreateApplication(observedPID)
 
@@ -156,6 +175,7 @@ final class FocusedFieldTracker {
             let focusedValue,
             CFGetTypeID(focusedValue) == AXUIElementGetTypeID()
         else {
+            retryFocus(attempt)
             DebugLog.log("no focused element (error \(readResult.rawValue))")
             observedElement = nil
             onSnapshot?(nil)
@@ -166,6 +186,9 @@ final class FocusedFieldTracker {
         guard Self.isEditableTextElement(element) else {
             var roleValue: CFTypeRef?
             AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &roleValue)
+            if let role = roleValue as? String, ["AXGroup", "AXWebArea"].contains(role) {
+                retryFocus(attempt)
+            }
             DebugLog.log("focused element not text: \(roleValue as? String ?? "?")")
             observedElement = nil
             onSnapshot?(nil)

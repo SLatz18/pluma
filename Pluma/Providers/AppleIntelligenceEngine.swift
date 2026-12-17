@@ -115,10 +115,23 @@ enum AppleIntelligenceEngine {
             model: model,
             instructions: PromptComposer.systemInstructions
         )
-        let response = try await session.respond(
-            to: PromptComposer.userPrompt(directive: directive, text: text)
-        )
-        return response.content.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            let response = try await session.respond(
+                to: PromptComposer.userPrompt(directive: directive, text: text),
+                options: GenerationOptions(sampling: .greedy)
+            )
+            return try RewriteRunner.validatedOutput(response.content, original: text)
+        } catch let error as LanguageModelSession.GenerationError {
+            let reason: String
+            switch error {
+            case .exceededContextWindowSize: reason = "Select a shorter passage and try again."
+            case .assetsUnavailable: reason = "Wait for the Apple Intelligence download to finish."
+            case .rateLimited, .concurrentRequests: reason = "Apple Intelligence is busy. Try again shortly."
+            case .refusal, .guardrailViolation: reason = "Apple Intelligence declined this edit."
+            default: reason = "Apple Intelligence couldn't finish this edit. Please try again."
+            }
+            throw RewriteEngineError.modelUnavailable(reason)
+        }
     }
 
     private static func completeUnlocked(

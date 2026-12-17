@@ -158,6 +158,10 @@ struct DictationView: View {
                         }
                     }
 
+                    if let conflict = controller.draftShortcutConflict {
+                        DSNoticeRow(systemImage: "exclamationmark.triangle", tint: .red, text: conflict)
+                    }
+
                     if !autocomplete.screenContextEnabled
                         || !autocomplete.conversationContextEnabled {
                         DSRowDivider()

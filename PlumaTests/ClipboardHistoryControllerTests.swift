@@ -234,19 +234,12 @@ final class ClipboardHistoryControllerTests: XCTestCase {
         )
     }
 
-    /// Spotlight is always resident, so the live probe must be false while it
-    /// is closed — otherwise ⌘Space is skipped and a stray ⌘4 lands in
-    /// whatever app has focus. This is the measured-safe direction.
-    ///
-    /// Environmental precondition: Spotlight must not be open while the suite
-    /// runs. That is the normal case for a test run and the assertion is worth
-    /// the exposure, since this is the only check that exercises the real
-    /// `CGWindowListCopyWindowInfo` path end to end.
+    /// A closed Spotlight may be resident or absent. Neither is a reason
+    /// to send the follow-up shortcut to the foreground application.
     func testLiveProbeIsFalseWhileSpotlightIsClosed() {
-        XCTAssertNotNil(
-            SpotlightPresence.spotlightProcessIdentifier(),
-            "com.apple.Spotlight is expected to be resident on macOS 26"
-        )
+        if let pid = SpotlightPresence.spotlightProcessIdentifier() {
+            XCTAssertFalse(SpotlightPresence.hasOnScreenPanel(ownedBy: pid))
+        }
         XCTAssertFalse(SpotlightPresence().isSpotlightOnScreen())
     }
 

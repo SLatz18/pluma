@@ -12,7 +12,7 @@ generous spacing, trigger → action cards.
 ```sh
 xcodegen generate          # REQUIRED after adding/removing files; globs folders
 xcodebuild -project Pluma.xcodeproj -scheme Pluma -configuration Debug \
-  -derivedDataPath DerivedData build   # append `test` for tests
+  -derivedDataPath DerivedData build   # for tests replace build with PLUMA_APP_ID=com.scottlatz.Pluma.TestHost test
 ```
 
 - `Pluma.xcodeproj` is generated — never hand-edit; edit `project.yml` or
@@ -20,7 +20,7 @@ xcodebuild -project Pluma.xcodeproj -scheme Pluma -configuration Debug \
   tool calls race it).
 - Signing is the stable "Local Self-Signed" identity so Accessibility/TCC
   grants and Keychain ACLs survive rebuilds. Keep it.
-- Install: `ditto DerivedData/Build/Products/Debug/Pluma.app ~/Applications/Pluma.app`
+- Install: `./scripts/install-local.sh`
   (`/Applications` needs admin; `~/Applications` behaves identically).
 - **Once Pluma has a Developer ID (or Apple Development team):** migrate
   `Services/KeychainStore.swift` from the file-based keychain to the data

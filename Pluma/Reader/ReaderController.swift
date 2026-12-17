@@ -27,7 +27,7 @@ final class ReaderController: ObservableObject {
             guard isEnabled != oldValue else { return }
             Preferences.setReaderEnabled(isEnabled, to: defaults)
             if isEnabled {
-                hotkey.register(shortcut, in: .readSelection)
+                shortcutConflict = hotkey.register(shortcut, in: .readSelection)
                 if activity == .off { activity = .idle }
             } else {
                 stopSpeaking()
@@ -178,7 +178,7 @@ final class ReaderController: ObservableObject {
             }
         }
         if enabled {
-            hotkey.register(savedShortcut, in: .readSelection)
+            shortcutConflict = hotkey.register(savedShortcut, in: .readSelection)
         }
         NotificationCenter.default.addObserver(
             forName: .capsShortcutsSettingsDidChange,
@@ -193,10 +193,12 @@ final class ReaderController: ObservableObject {
 
     private func reloadShortcutFromPreferences() {
         let updated = Preferences.readerShortcut(from: defaults)
-        shortcut = updated
-        if isEnabled {
-            hotkey.register(updated, in: .readSelection)
+        if isEnabled, let failure = hotkey.register(updated, in: .readSelection) {
+            shortcutConflict = failure
+            return
         }
+        shortcutConflict = nil
+        shortcut = updated
     }
 
     func setEnabled(_ enabled: Bool) {
@@ -278,12 +280,13 @@ final class ReaderController: ObservableObject {
 
     func recordShortcut(_ newShortcut: GlobalShortcut) {
         guard let conflict = Self.conflict(for: newShortcut, defaults: defaults) else {
+            if isEnabled, let failure = hotkey.register(newShortcut, in: .readSelection) {
+                shortcutConflict = failure
+                return
+            }
             shortcutConflict = nil
             shortcut = newShortcut
             Preferences.saveReaderShortcut(newShortcut, to: defaults)
-            if isEnabled {
-                hotkey.register(newShortcut, in: .readSelection)
-            }
             return
         }
         shortcutConflict = conflict

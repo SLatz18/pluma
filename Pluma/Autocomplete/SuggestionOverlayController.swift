@@ -358,6 +358,10 @@ final class SuggestionOverlayController {
     // suggestion and a held-key recording can be tested without a screen.
     var owner: Owner? { currentOwner }
 
+    var onAutocompleteInterrupted: (() -> Void)?
+    var statusPlacement: () -> StatusPlacement = { Preferences.statusPlacement() }
+    var companionRunning: () -> Bool = { NotchCompanions.isRunning }
+
     private var reduceMotion: Bool {
         DS.Motion.reduceMotion
     }
@@ -390,6 +394,7 @@ final class SuggestionOverlayController {
         }
         let previousOwner = currentOwner
         currentOwner = owner
+        if owner != .autocomplete, previousOwner != owner { onAutocompleteInterrupted?() }
         ensurePanel()
         guard let pill, let ghost else { return }
         let isPillHandover = previousOwner != nil
@@ -444,8 +449,8 @@ final class SuggestionOverlayController {
             if let notchHUD,
                OverlayPlacementPolicy.usesNotch(
                    for: presentation.content,
-                   placement: Preferences.statusPlacement(),
-                   companionRunning: NotchCompanions.isRunning
+                   placement: statusPlacement(),
+                   companionRunning: companionRunning()
                ),
                let screen = NotchGeometry.screen(forTopLeftAnchor: anchor)
             {
@@ -640,6 +645,8 @@ final class SuggestionOverlayController {
 
             let target: CGPoint
             switch placement {
+            case .notch:
+                return // Already presented above, before caret-specific sizing.
             case let .topLeft(point):
                 target = clampedOrigin(forTopLeftPoint: point, panelSize: fitting)
             case let .ghost(caret):
@@ -758,7 +765,7 @@ final class SuggestionOverlayController {
         hideGeneration += 1
         let generation = hideGeneration
         DispatchQueue.main.async { [weak self] in
-            guard let self, let panel, panel.isVisible else { return }
+            guard let self, self.hideGeneration == generation, let panel, panel.isVisible else { return }
             guard !reduceMotion else {
                 panel.orderOut(nil)
                 return

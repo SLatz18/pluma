@@ -36,7 +36,8 @@ targets:
         type: file
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.scottlatz.Pluma
+        PLUMA_APP_ID: com.scottlatz.Pluma
+        PRODUCT_BUNDLE_IDENTIFIER: $(PLUMA_APP_ID)
         PRODUCT_NAME: Pluma
         INFOPLIST_FILE: Pluma/Info.plist
         GENERATE_INFOPLIST_FILE: NO

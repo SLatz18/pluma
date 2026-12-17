@@ -48,6 +48,7 @@ enum OpenAIChatEngine {
         }
 
         var request = URLRequest(url: endpoint)
+        request.timeoutInterval = RewriteTimeouts.serviceRequest
         request.httpMethod = "POST"
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")

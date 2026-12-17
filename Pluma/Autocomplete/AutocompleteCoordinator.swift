@@ -4,6 +4,7 @@ import ApplicationServices
 enum AutocompleteActivity: Equatable {
     case off
     case needsPermission
+    case unavailable
     case watching
     case suggesting
 }
@@ -108,7 +109,7 @@ final class AutocompleteCoordinator: ObservableObject {
     private var appleSpellTask: Task<Void, Never>?
     private var latestSnapshot: FocusedFieldSnapshot?
     private var activeSuggestion: CompletionSuggestion?
-    private var activeCorrection: SpellCorrectionOffer?
+    private(set) var activeCorrection: SpellCorrectionOffer?
     private var activeElement: AXUIElement?
     private var lastSnapshotPrefix: String?
     private var ghostEligibility = GhostTextEligibility.unknown
@@ -160,6 +161,9 @@ final class AutocompleteCoordinator: ObservableObject {
             }
         }
 
+        overlay.onAutocompleteInterrupted = { [weak self] in
+            self?.invalidateField()
+        }
         tracker.onSnapshot = { [weak self] snapshot in
             Task { @MainActor [weak self] in
                 self?.handleSnapshot(snapshot)
@@ -205,8 +209,8 @@ final class AutocompleteCoordinator: ObservableObject {
             return
         }
         DebugLog.log("tracker + event tap starting")
-        tracker.start()
         installEventTapIfNeeded()
+        if eventTap != nil { tracker.start() }
         updateActivity()
     }
 
@@ -224,11 +228,26 @@ final class AutocompleteCoordinator: ObservableObject {
             activity = .off
         } else if !permission.isTrusted {
             activity = .needsPermission
+        } else if eventTap == nil {
+            activity = .unavailable
         } else if activeSuggestion != nil || activeCorrection != nil {
             activity = .suggesting
         } else {
             activity = .watching
         }
+    }
+
+    private var canOffer: Bool {
+        overlay.owner == nil || overlay.owner == .autocomplete
+    }
+
+    private func invalidateField() {
+        requestSequence += 1
+        latestSnapshot = nil
+        lastSnapshotPrefix = nil
+        debounceTask?.cancel()
+        acceptChain?.cancel()
+        dismissSuggestion()
     }
 
     private func handleSnapshot(_ snapshot: FocusedFieldSnapshot?) {
@@ -237,14 +256,12 @@ final class AutocompleteCoordinator: ObservableObject {
         // input; handling it would hide and recreate the pill mid-accept.
         guard !isAcceptingSuggestion else { return }
 
-        guard let snapshot else {
-            latestSnapshot = nil
-            debounceTask?.cancel()
-            appleSpellTask?.cancel()
-            dismissSuggestion()
-            lastSnapshotPrefix = nil
-            updateActivity()
+        guard let snapshot, canOffer, isEnabled, eventTap != nil else {
+            invalidateField()
             return
+        }
+        if let previous = latestSnapshot, !CFEqual(previous.element, snapshot.element) {
+            invalidateField()
         }
 
         let prefix = snapshot.textBeforeCaret
@@ -446,11 +463,12 @@ final class AutocompleteCoordinator: ObservableObject {
         }
     }
 
-    private func presentCorrection(
+    func presentCorrection(
         _ offer: SpellCorrectionOffer,
         element: AXUIElement,
         caret: CaretGeometry?
     ) {
+        guard canOffer else { return }
         debounceTask?.cancel()
         appleSpellTask?.cancel()
         requestSequence += 1
@@ -536,6 +554,7 @@ final class AutocompleteCoordinator: ObservableObject {
         requestSequence += 1
         let sequence = requestSequence
 
+        guard canOffer else { return }
         let context = String(prefix.suffix(2_000))
         let provider = Preferences.provider(from: defaults)
         let ollamaModel = Preferences.ollamaModel(from: defaults)
@@ -612,6 +631,8 @@ final class AutocompleteCoordinator: ObservableObject {
                     sequence: sequence,
                     prefix: prefix
                 )
+                guard canOffer, !Task.isCancelled, sequence == requestSequence,
+                      lastSnapshotPrefix == currentPrefix else { return }
                 suggestion = normalizedSuggestion(raw: retry, context: context, scope: scope)
             }
 
@@ -1016,6 +1037,13 @@ final class AutocompleteCoordinator: ObservableObject {
     }
 
     private func acceptSuggestion(wholeSuggestion: Bool) async {
+        guard overlay.owner == .autocomplete, let target = activeElement,
+              let focused = AXFocus.focusedElement(), CFEqual(target, focused),
+              !AXFocus.isSecureTextField(target) else {
+            invalidateField()
+            return
+        }
+        let sequence = requestSequence
         if let correction = activeCorrection {
             await acceptCorrection(correction)
             return
@@ -1040,6 +1068,7 @@ final class AutocompleteCoordinator: ObservableObject {
             dismissSuggestion()
             return
         }
+        guard sequence == requestSequence, overlay.owner == .autocomplete else { return }
         acceptedFromCurrentSuggestion += boundary + accepted
 
         // Chromium fields normalize whitespace on insert; re-sync the baseline
@@ -1154,7 +1183,10 @@ final class AutocompleteCoordinator: ObservableObject {
                 },
                 userInfo: refcon
             )
-        else { return }
+        else {
+            DebugLog.log("Autocomplete unavailable. Could not install the accept key tap.", at: .quiet)
+            return
+        }
 
         eventTap = tap
         let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
@@ -1208,7 +1240,7 @@ final class AutocompleteCoordinator: ObservableObject {
     ) -> Bool {
         noteKeystroke()
 
-        guard isEnabled, activeSuggestion != nil || activeCorrection != nil else {
+        guard isEnabled, overlay.owner == .autocomplete, activeSuggestion != nil || activeCorrection != nil else {
             return false
         }
 

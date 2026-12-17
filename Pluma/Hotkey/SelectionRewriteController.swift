@@ -27,7 +27,7 @@ final class SelectionRewriteController: ObservableObject {
                 await self?.rewriteSelection()
             }
         }
-        hotkey.register(shortcut, in: .rewriteSelection)
+        shortcutConflict = hotkey.register(shortcut, in: .rewriteSelection)
         NotificationCenter.default.addObserver(
             forName: .capsShortcutsSettingsDidChange,
             object: nil,
@@ -41,18 +41,25 @@ final class SelectionRewriteController: ObservableObject {
 
     private func reloadShortcutFromPreferences() {
         let updated = Preferences.globalShortcut(from: defaults)
+        if let failure = hotkey.register(updated, in: .rewriteSelection) {
+            shortcutConflict = failure
+            return
+        }
+        shortcutConflict = nil
         shortcut = updated
-        hotkey.register(updated, in: .rewriteSelection)
     }
 
     func recordShortcut(_ newShortcut: GlobalShortcut) {
         guard let conflict = Preferences.conflictMessage(
             for: newShortcut, ignoring: .rewrite, from: defaults
         ) else {
+            if let failure = hotkey.register(newShortcut, in: .rewriteSelection) {
+                shortcutConflict = failure
+                return
+            }
             shortcutConflict = nil
             shortcut = newShortcut
             Preferences.saveGlobalShortcut(newShortcut, to: defaults)
-            hotkey.register(newShortcut, in: .rewriteSelection)
             return
         }
         shortcutConflict = conflict
@@ -60,6 +67,22 @@ final class SelectionRewriteController: ObservableObject {
 
     func clearShortcutConflict() {
         shortcutConflict = nil
+    }
+
+    private func settledSelection() async -> (AXUIElement, String)? {
+        let app = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        for attempt in 0...3 {
+            guard !Task.isCancelled, let app,
+                  app == NSWorkspace.shared.frontmostApplication?.processIdentifier else { return nil }
+            if let element = AXFocus.focusedElement() {
+                guard !AXFocus.isSecureTextField(element) else { return nil }
+                if let text = AXFocus.selectedText(of: element), TextEnvelope(text) != nil {
+                    return (element, text)
+                }
+            }
+            if attempt < 3 { try? await Task.sleep(for: .milliseconds(50)) }
+        }
+        return nil
     }
 
     private func rewriteSelection() async {
@@ -72,11 +95,9 @@ final class SelectionRewriteController: ObservableObject {
             return
         }
 
-        guard
-            let element = AXFocus.focusedElement(),
-            let selectedText = AXFocus.selectedText(of: element),
-            !selectedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        else {
+        isWorking = true
+        defer { isWorking = false }
+        guard let (element, selectedText) = await settledSelection() else {
             DebugLog.log("rewrite: no focused element with a text selection")
             flash(systemImage: "text.cursor", message: "Select some text first")
             return
@@ -90,9 +111,6 @@ final class SelectionRewriteController: ObservableObject {
         }
 
         DebugLog.log("rewrite start: \(selectedText.count) chars selected, chain \(chain.count) steps")
-        isWorking = true
-        defer { isWorking = false }
-
         let anchor = Self.selectionAnchor(of: element)
             ?? SuggestionOverlayController.mouseTopLeftPoint()
         overlay.show(
@@ -124,6 +142,12 @@ final class SelectionRewriteController: ObservableObject {
                     )
                 }
             )
+            guard AXFocus.stillFocused(element), AXFocus.selectedText(of: element) == selectedText,
+                  originalRange == nil || Self.selectedRange(of: element, expectedText: selectedText)?.location == originalRange?.location
+            else {
+                flash(systemImage: "text.cursor", message: "Selection changed. Select the text again.")
+                return
+            }
             if await AXTextInsertion.insert(output, into: element) {
                 DebugLog.log("rewrite inserted OK")
                 overlay.hide(from: .rewrite)

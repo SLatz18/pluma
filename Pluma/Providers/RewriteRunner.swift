@@ -69,7 +69,9 @@ enum RewriteRunner {
         for (index, intent) in steps.enumerated() {
             let step = index + 1
             onProgress?(.starting(step: step, of: steps.count, intent: intent))
+            try Task.checkCancellation()
             output = try await run(intent, output)
+            try Task.checkCancellation()
             onProgress?(.stepFinished(step: step, of: steps.count, output: output))
         }
         return output
@@ -87,6 +89,15 @@ enum RewriteRunner {
                 prompt: PromptComposer.userPrompt(directive: directive, text: text)
             )
         }
+        return try await runProvider(provider, directive: directive, text: text, ollamaModel: ollamaModel)
+    }
+
+    // AppKit blocks the main actor during a Service. Even checking for a
+    // main-actor test spy here deadlocks the real Service.
+    static func runProvider(
+        _ provider: RewriteProviderChoice, directive: String, text: String, ollamaModel: String
+    ) async throws -> String {
+        try Task.checkCancellation()
         return switch provider {
         case .appleIntelligence:
             try await AppleIntelligenceEngine.rewrite(text, directive: directive)
@@ -146,7 +157,9 @@ enum RewriteRunner {
 
     // A model that returns only whitespace has told us nothing, and writing
     // that back would silently erase the writer's selection. Fail instead.
-    static func validatedOutput(_ output: String) throws -> String {
+    static func validatedOutput(_ output: String, original: String? = nil) throws -> String {
+        let raw = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let original, raw == "<unchanged/>" || raw == original { return original }
         // Chat-tuned models wrap an edit in commentary even when the prompt
         // forbids it, so parse defensively before this reaches the writer's
         // document (issue #39).
@@ -154,7 +167,18 @@ enum RewriteRunner {
         guard !cleaned.isEmpty else {
             throw RewriteEngineError.invalidResponse
         }
+        if isRefusal(cleaned), !isRefusal(original ?? "") {
+            throw RewriteEngineError.modelUnavailable("The model declined this edit. Try a different selection.")
+        }
         return cleaned
+    }
+
+    private static func isRefusal(_ text: String) -> Bool {
+        let normalized = text.lowercased().replacingOccurrences(of: "’", with: "'")
+        let prefixes = ["i'm sorry, but i can't assist", "i'm sorry, but i cannot",
+                        "i can't help with that request", "i cannot help with that request",
+                        "as an ai language model,", "i'm unable to fulfill this request"]
+        return prefixes.contains { normalized.hasPrefix($0) }
     }
 
     static func complete(

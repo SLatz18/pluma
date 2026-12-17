@@ -190,7 +190,9 @@ struct SettingsPageView: View {
 
                         DSRowDivider()
                         capsStatusRow
+                    }
 
+                    if Preferences.capsShortcutsEnabled() || capsLock.remapPresentCache {
                         DSRowDivider()
                         HStack {
                             Spacer()

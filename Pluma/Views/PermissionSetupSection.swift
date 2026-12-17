@@ -4,7 +4,7 @@ import SwiftUI
 /// each with why, its state, and a button that starts the guided route to the
 /// right System Settings pane. Appears only while something is missing and asks
 /// for nothing an enabled feature doesn't use.
-struct PermissionSetupCard: View {
+struct PermissionSetupSection: View {
     @ObservedObject private var center = PermissionCenter.shared
 
     var body: some View {

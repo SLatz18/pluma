@@ -5,6 +5,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var serviceProvider: RewriteServiceProvider?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        guard !PlumaApp.isRunningTests else { return }
         let provider = RewriteServiceProvider()
         serviceProvider = provider
         NSApp.servicesProvider = provider
@@ -22,9 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // instance for the chord. Every other controller is a lazy
         // `@StateObject` that never gets built without a window, so this
         // singleton is the only hotkey owner that would reach a test host.
-        if !PlumaApp.isRunningTests {
-            ClipboardHistoryController.shared.start()
-        }
+        ClipboardHistoryController.shared.start()
 
         // Dock presence follows window visibility: LSUIElement starts us as an
         // accessory (menu bar only), a key window upgrades to .regular, and
@@ -45,9 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         updateActivationPolicy()
 
-        if !PlumaApp.isRunningTests {
-            startPermissionSetup()
-        }
+        startPermissionSetup()
     }
 
     /// Keeps permission state fresh, resumes a guide a restart interrupted, and
@@ -131,7 +128,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        CapsLockExpander.shared.stopMonitoring()
+        if !PlumaApp.isRunningTests { CapsLockExpander.shared.stopMonitoring() }
     }
 }
 

@@ -116,7 +116,9 @@ final class ClipboardHistoryController {
     /// ⌃⌥⌘⇧4 and a hardcoded ⌃⌥⌘4 registration would never fire — the
     /// feature would be silently dead with nothing in the logs.
     private func register() {
-        hotkey.register(currentShortcut(), in: .clipboardHistory)
+        if let failure = hotkey.register(currentShortcut(), in: .clipboardHistory) {
+            DebugLog.log("Clipboard history: \(failure)", at: .quiet)
+        }
     }
 
     func currentShortcut() -> GlobalShortcut {

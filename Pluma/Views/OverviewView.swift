@@ -14,7 +14,7 @@ struct OverviewView: View {
             subtitle: "Features, permissions, and readiness at a glance.",
             eyebrow: "pluma"
         ) {
-            PermissionSetupCard()
+            PermissionSetupSection()
 
             DSSection(
                 "Features",
@@ -142,7 +142,7 @@ struct OverviewView: View {
                 : DS.Tone.success
         case .autocomplete:
             switch autocomplete.activity {
-            case .needsPermission: .attention
+            case .needsPermission, .unavailable: .attention
             case .watching, .suggesting: .success
             case .off: .neutral
             }
@@ -178,6 +178,7 @@ struct OverviewView: View {
             return switch autocomplete.activity {
             case .off: feature.disabledStatus
             case .needsPermission: "Needs Accessibility access"
+            case .unavailable: "Tab to accept unavailable"
             case .watching: feature.enabledStatus
             case .suggesting: "Suggestion showing"
             }
@@ -205,9 +206,11 @@ struct OverviewView: View {
     }
 
     private var privacySummary: String {
-        if model.provider == .appleIntelligence {
-            return "On-device writing model"
+        let cloudDictation = dictation.provider == .openAI ||
+            ((dictation.cleanupEnabled || dictation.draftReplyEnabled) && dictation.cleanupProvider == .openAI)
+        if (dictation.isEnabled && cloudDictation) || (reader.isEnabled && reader.speechProvider == .openAI) {
+            return "Uses \(OpenAIEndpoint.destinationName())"
         }
-        return "Loopback writing model"
+        return model.provider == .ollama ? "Local processing with Ollama" : "On-device processing"
     }
 }

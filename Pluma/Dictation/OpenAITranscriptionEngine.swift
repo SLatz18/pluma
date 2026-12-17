@@ -104,7 +104,7 @@ final class OpenAITranscriptionEngine: DictationTranscribing {
         }
     }
 
-    func finish() async -> String {
+    func finish() async throws -> String {
         capture?.stop()
         capture = nil
 
@@ -116,14 +116,12 @@ final class OpenAITranscriptionEngine: DictationTranscribing {
             await waitForFinalTranscript()
         }
 
-        var transcript = finalTranscript.map(DictationTranscript.assemble) ?? ""
-        if transcript.isEmpty {
-            DebugLog.log("realtime transcript empty; falling back to file endpoint")
-            transcript = await transcribeRecording() ?? ""
-        }
-
+        let transcript = finalTranscript.map(DictationTranscript.assemble) ?? ""
         teardown()
-        return transcript
+        guard transcript.isEmpty, !recordedSamples.isEmpty else { return transcript }
+        return try await OpenAIFileTranscriber.transcribe(
+            wav: PCM16Audio.wav(from: recordedSamples), keywords: keywords, session: session
+        )
     }
 
     func cancel() async {
@@ -196,22 +194,6 @@ final class OpenAITranscriptionEngine: DictationTranscribing {
         receiveTask = nil
         socket?.cancel(with: .goingAway, reason: nil)
         socket = nil
-    }
-
-    // MARK: - File endpoint fallback
-
-    private func transcribeRecording() async -> String? {
-        guard !recordedSamples.isEmpty else { return nil }
-        do {
-            return try await OpenAIFileTranscriber.transcribe(
-                wav: PCM16Audio.wav(from: recordedSamples),
-                keywords: keywords,
-                session: session
-            )
-        } catch {
-            DebugLog.log("file transcription failed: \(error.localizedDescription)", at: .quiet)
-            return nil
-        }
     }
 
     // MARK: - Payloads

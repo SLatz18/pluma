@@ -13,6 +13,7 @@ enum OpenAITTSClient {
         }
 
         var request = URLRequest(url: OpenAIEndpoint.url("audio/speech"))
+        request.timeoutInterval = RewriteTimeouts.serviceRequest
         request.httpMethod = "POST"
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
