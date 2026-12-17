@@ -366,19 +366,39 @@ final class CapsLockExpanderTests: XCTestCase {
     /// per device must collapse to one copy of each mapping — concatenating it
     /// and writing it back is what multiplied the table by ~145 per write.
     func testPerDeviceTablesCollapseToDistinctEntries() {
+        let table = CapsLockHIDRemap.table(fromDump: perDeviceDump(devices: 3))
+        XCTAssertEqual(table.entries.count, 2)
+        XCTAssertEqual(table.rawCount, 6)
+        XCTAssertEqual(table.entries.first?.HIDKeyboardModifierMappingSrc, 30_064_771_110,
+                       "first-seen order is kept")
+    }
+
+    /// Every device holding the same list is the normal, healthy layout (the
+    /// repaired table on a 145-device Mac is exactly this). Flagging it would
+    /// make launch recovery rewrite a healthy table every time.
+    func testIdenticalPerDeviceTablesAreNotBloated() {
+        XCTAssertFalse(CapsLockHIDRemap.table(fromDump: perDeviceDump(devices: 3)).isBloated)
+        XCTAssertFalse(CapsLockHIDRemap.table(fromDump: perDeviceDump(devices: 145)).isBloated)
+    }
+
+    /// Bloat is a mapping repeated *within one device's* table.
+    func testDuplicatesWithinOneDeviceAreBloated() {
+        var dump = "RegistryID  Key                   Value\n100000a23   UserKeyMapping   (\n"
+        dump += block(src: 1, dst: 2) + block(src: 1, dst: 2) + ")\n"
+        let table = CapsLockHIDRemap.table(fromDump: dump)
+        XCTAssertEqual(table.entries.count, 1)
+        XCTAssertTrue(table.isBloated)
+    }
+
+    private func perDeviceDump(devices: Int) -> String {
         var dump = "RegistryID  Key                   Value\n"
-        for device in 0..<3 {
+        for device in 0..<devices {
             dump += "10000\(device)a23   UserKeyMapping   (\n"
             dump += block(src: 30_064_771_110, dst: 30_064_771_113)
             dump += block(src: CapsLockHIDRemap.capsLockUsage, dst: CapsLockHIDRemap.f18Usage)
             dump += ")\n"
         }
-        let table = CapsLockHIDRemap.table(fromDump: dump)
-        XCTAssertEqual(table.entries.count, 2)
-        XCTAssertEqual(table.rawCount, 6)
-        XCTAssertTrue(table.isBloated)
-        XCTAssertEqual(table.entries.first?.HIDKeyboardModifierMappingSrc, 30_064_771_110,
-                       "first-seen order is kept")
+        return dump
     }
 
     func testCleanTableIsNotBloated() {

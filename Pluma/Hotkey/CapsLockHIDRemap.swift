@@ -83,8 +83,10 @@ enum CapsLockHIDRemap {
         var entries: [Entry]
         /// Entries as printed, duplicates included.
         var rawCount: Int
-        /// More entries printed than distinct ones: something wrote duplicates.
-        var isBloated: Bool { rawCount > entries.count }
+        /// Some single device's table lists the same mapping more than once:
+        /// something wrote duplicates. The same list repeated across devices is
+        /// the normal layout and is *not* bloat.
+        var isBloated: Bool
     }
 
     private static func currentTable() throws -> Table {
@@ -125,13 +127,16 @@ enum CapsLockHIDRemap {
 
     private static let srcKey = Array("HIDKeyboardModifierMappingSrc".utf8)
     private static let dstKey = Array("HIDKeyboardModifierMappingDst".utf8)
+    private static let tableKey = Array("UserKeyMapping".utf8)
 
     private static func scan(_ bytes: UnsafeBufferPointer<UInt8>) -> Table {
         let count = bytes.count
         let keyLength = srcKey.count
         var seen = Set<Entry>()
+        var seenInThisTable = Set<Entry>()
         var ordered: [Entry] = []
         var rawCount = 0
+        var isBloated = false
         var src: UInt64?
         var dst: UInt64?
         var i = 0
@@ -142,6 +147,11 @@ enum CapsLockHIDRemap {
                 // next block's Dst.
                 src = nil
                 dst = nil
+            } else if byte == UInt8(ascii: "U"), hasKey(tableKey, in: bytes, at: i) {
+                // A new device's table starts (`<registry id>  UserKeyMapping  (`).
+                seenInThisTable.removeAll(keepingCapacity: true)
+                i += tableKey.count
+                continue
             } else if byte == UInt8(ascii: "H"), i + keyLength <= count {
                 let isSrc = hasKey(srcKey, in: bytes, at: i)
                 if isSrc || hasKey(dstKey, in: bytes, at: i) {
@@ -157,6 +167,7 @@ enum CapsLockHIDRemap {
                         )
                         rawCount += 1
                         if seen.insert(entry).inserted { ordered.append(entry) }
+                        if !seenInThisTable.insert(entry).inserted { isBloated = true }
                         src = nil
                         dst = nil
                     }
@@ -165,12 +176,13 @@ enum CapsLockHIDRemap {
             }
             i += 1
         }
-        return Table(entries: ordered, rawCount: rawCount)
+        return Table(entries: ordered, rawCount: rawCount, isBloated: isBloated)
     }
 
     private static func hasKey(
         _ key: [UInt8], in bytes: UnsafeBufferPointer<UInt8>, at start: Int
     ) -> Bool {
+        guard start + key.count <= bytes.count else { return false }
         for offset in 0..<key.count where bytes[start + offset] != key[offset] {
             return false
         }
