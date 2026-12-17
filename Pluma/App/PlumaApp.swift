@@ -89,12 +89,17 @@ struct PlumaApp: App {
             }
         }
 
-        MenuBarExtra("pluma", systemImage: "character.cursor.ibeam") {
+        MenuBarExtra {
             PlumaMenuBarView()
                 .environmentObject(autocomplete)
                 .environmentObject(dictation)
                 .environmentObject(reader)
                 .environmentObject(developer)
+        } label: {
+            // The label is the one view that is always alive, so it owns the
+            // hand-off from `applicationShouldHandleReopen`.
+            Label("pluma", systemImage: "character.cursor.ibeam")
+                .modifier(OpenMainWindowOnRequest())
         }
         .menuBarExtraStyle(.menu)
     }
@@ -112,6 +117,17 @@ private struct OpenSettingsPageCommand: View {
             NSApp.activate(ignoringOtherApps: true)
         }
         .keyboardShortcut(",", modifiers: .command)
+    }
+}
+
+private struct OpenMainWindowOnRequest: ViewModifier {
+    @Environment(\.openWindow) private var openWindow
+
+    func body(content: Content) -> some View {
+        content.onReceive(NotificationCenter.default.publisher(for: .plumaOpenMainWindow)) { _ in
+            openWindow(id: "main")
+            NSApp.activate(ignoringOtherApps: true)
+        }
     }
 }
 

@@ -57,21 +57,8 @@ enum CapsLockHIDRemap {
     }
 
     private static func currentEntries() throws -> [Entry] {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/hidutil")
-        process.arguments = ["property", "--get", "UserKeyMapping"]
-        let stdout = Pipe()
-        let stderr = Pipe()
-        process.standardOutput = stdout
-        process.standardError = stderr
-        try process.run()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else {
-            throw CapsLockHIDRemapError.hidutilFailed(stderrString(stderr))
-        }
-        let data = stdout.fileHandleForReading.readDataToEndOfFile()
-        let text = String(data: data, encoding: .utf8)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let output = try runHidutil(arguments: ["property", "--get", "UserKeyMapping"])
+        let text = output.trimmingCharacters(in: .whitespacesAndNewlines)
         // Empty / null / () means no mapping.
         if text.isEmpty || text == "null" || text == "()" || text == "(null)" {
             return []
@@ -159,22 +146,51 @@ enum CapsLockHIDRemap {
     }
 
     private static func runHidutil(setJSON: String) throws {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/hidutil")
-        process.arguments = ["property", "--set", setJSON]
-        let stderr = Pipe()
-        process.standardError = stderr
-        process.standardOutput = Pipe()
-        try process.run()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else {
-            throw CapsLockHIDRemapError.hidutilFailed(stderrString(stderr))
-        }
+        _ = try runHidutil(arguments: ["property", "--set", setJSON])
     }
 
-    private static func stderrString(_ pipe: Pipe) -> String {
-        String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? "hidutil failed"
+    /// Runs `hidutil` and returns its stdout.
+    ///
+    /// Both pipes are drained *before* waiting for exit. `hidutil` prints the
+    /// whole mapping table (220 KB on a Mac with many keyboards/remaps) for
+    /// `--get` and echoes it again for `--set`; a pipe holds ~64 KB, so waiting
+    /// first deadlocks — and this runs on the main thread inside
+    /// `PlumaApp.init()`, which left the app launched but with no window or menu
+    /// bar item, forever.
+    private static func runHidutil(arguments: [String]) throws -> String {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/hidutil")
+        process.arguments = arguments
+        let stdout = Pipe()
+        let stderr = Pipe()
+        process.standardOutput = stdout
+        process.standardError = stderr
+        try process.run()
+
+        let errorBox = DataBox()
+        let errorDrained = DispatchGroup()
+        errorDrained.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            errorBox.set(stderr.fileHandleForReading.readDataToEndOfFile())
+            errorDrained.leave()
+        }
+        let outData = stdout.fileHandleForReading.readDataToEndOfFile()
+        errorDrained.wait()
+        process.waitUntilExit()
+
+        guard process.terminationStatus == 0 else {
+            let message = String(data: errorBox.value, encoding: .utf8)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            throw CapsLockHIDRemapError.hidutilFailed(message.isEmpty ? "hidutil failed" : message)
+        }
+        return String(data: outData, encoding: .utf8) ?? ""
+    }
+
+    private final class DataBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var data = Data()
+        var value: Data { lock.lock(); defer { lock.unlock() }; return data }
+        func set(_ newValue: Data) { lock.lock(); data = newValue; lock.unlock() }
     }
 }
 

@@ -65,6 +65,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(hasOpenWindow ? .regular : .accessory)
     }
 
+    // Launching the app again (Finder, Spotlight, `open`) while it is already
+    // running sends a reopen event, not a new process. As a menu-bar accessory
+    // with the window closed there was no handler, so the launch did nothing
+    // and the app looked dead. Bring the main window back instead.
+    func applicationShouldHandleReopen(
+        _ sender: NSApplication,
+        hasVisibleWindows flag: Bool
+    ) -> Bool {
+        showMainWindow()
+        return false
+    }
+
+    /// Raises the main window if SwiftUI still holds it (a closed `Window`
+    /// scene keeps its NSWindow), otherwise asks the always-alive menu bar
+    /// label to open it via `openWindow`.
+    private func showMainWindow() {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+        let main = NSApp.windows.first { window in
+            !(window is NSPanel) && window.level == .normal && window.canBecomeMain
+        }
+        if let main {
+            if main.isMiniaturized { main.deminiaturize(nil) }
+            main.makeKeyAndOrderFront(nil)
+        } else {
+            NotificationCenter.default.post(name: .plumaOpenMainWindow, object: nil)
+        }
+    }
+
     // Autocomplete keeps working from the menu bar after the window closes.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
@@ -73,4 +102,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         CapsLockExpander.shared.stopMonitoring()
     }
+}
+
+extension Notification.Name {
+    /// Posted when AppKit asks for the main window but no NSWindow exists yet.
+    static let plumaOpenMainWindow = Notification.Name("pluma.openMainWindow")
 }
