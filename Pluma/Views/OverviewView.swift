@@ -14,6 +14,8 @@ struct OverviewView: View {
             subtitle: "Features, permissions, and readiness at a glance.",
             eyebrow: "pluma"
         ) {
+            PermissionSetupCard()
+
             DSSection(
                 "Features",
                 detail: "Open a feature to use or configure it. Shared writing and privacy choices live in Settings."
@@ -44,6 +46,8 @@ struct OverviewView: View {
             }
         }
         .accessibilityIdentifier("overview-page")
+        .onAppear { PermissionCenter.shared.beginPolling() }
+        .onDisappear { PermissionCenter.shared.endPolling() }
         .task {
             await model.refreshStatus()
         }

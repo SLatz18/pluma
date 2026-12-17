@@ -24,6 +24,11 @@ enum Preferences {
     static let clipboardShortcutModifiersKey = "pluma.clipboardShortcut.modifiers"
     static let clipboardShortcutDisplayKey = "pluma.clipboardShortcut.display"
     static let readerEnabledKey = "pluma.readerEnabled"
+    /// True from the moment the user starts the permission guide until it
+    /// finishes or is dismissed, so a restart in the middle resumes it.
+    static let permissionGuideInProgressKey = "pluma.permissionGuideInProgress"
+    /// The one-time offer to open setup on a first launch that is missing access.
+    static let permissionGuideOfferedKey = "pluma.permissionGuideOffered"
     static let readerShortcutKeyCodeKey = "pluma.readerShortcut.keyCode"
     static let readerShortcutModifiersKey = "pluma.readerShortcut.modifiers"
     static let readerShortcutDisplayKey = "pluma.readerShortcut.display"
@@ -524,6 +529,22 @@ enum Preferences {
 
     static func setReaderEnabled(_ enabled: Bool, to defaults: UserDefaults = .standard) {
         defaults.set(enabled, forKey: readerEnabledKey)
+    }
+
+    static func permissionGuideInProgress(from defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: permissionGuideInProgressKey)
+    }
+
+    static func setPermissionGuideInProgress(_ value: Bool, to defaults: UserDefaults = .standard) {
+        defaults.set(value, forKey: permissionGuideInProgressKey)
+    }
+
+    static func permissionGuideOffered(from defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: permissionGuideOfferedKey)
+    }
+
+    static func setPermissionGuideOffered(_ value: Bool, to defaults: UserDefaults = .standard) {
+        defaults.set(value, forKey: permissionGuideOfferedKey)
     }
 
     static func readerShortcut(from defaults: UserDefaults = .standard) -> GlobalShortcut {

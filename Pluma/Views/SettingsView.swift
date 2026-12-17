@@ -245,11 +245,27 @@ struct SettingsPageView: View {
                 text: "Paused — Hyperkey or Superkey is running"
             )
         case .needsPermission:
-            DSStatusIndicator(
-                tone: .attention,
-                text: capsLock.lastError
-                    ?? "Needs Accessibility permission in System Settings"
-            )
+            HStack(spacing: DS.Spacing.medium) {
+                DSStatusIndicator(
+                    tone: .attention,
+                    text: capsLock.lastError
+                        ?? "Needs Accessibility and Input Monitoring in System Settings"
+                )
+                Button("Fix permissions…") {
+                    let center = PermissionCenter.shared
+                    center.refresh()
+                    let missing = [PermissionKind.accessibility, .inputMonitoring]
+                        .filter { !center.isGranted($0) }
+                    if missing.isEmpty {
+                        // Both look granted yet the tap still failed: the
+                        // grant is probably tied to an older build of pluma.
+                        NSWorkspace.shared.open(PermissionKind.inputMonitoring.settingsURL)
+                    } else {
+                        PermissionGuideController.shared.begin(kinds: missing)
+                    }
+                }
+                .accessibilityIdentifier("caps-fix-permissions")
+            }
         case .off:
             DSStatusIndicator(tone: .neutral, text: "Off")
         }

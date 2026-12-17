@@ -616,7 +616,7 @@ enum CapsLockExpanderError: Error, LocalizedError {
     var errorDescription: String? {
         switch self {
         case .tapCreateFailed:
-            "Couldn't create the Caps Lock event tap. Grant Accessibility for pluma in System Settings."
+            "Couldn't create the Caps Lock event tap. Allow pluma under both Accessibility and Input Monitoring in System Settings."
         }
     }
 }

@@ -138,6 +138,7 @@ private struct PlumaMenuBarView: View {
     @EnvironmentObject private var reader: ReaderController
     @EnvironmentObject private var developer: DeveloperMode
     @Environment(\.openWindow) private var openWindow
+    @ObservedObject private var permissions = PermissionCenter.shared
 
     // A native menu renders its own type, so the rounded-title language
     // arrives here through iconography instead: each row wears its feature's
@@ -154,6 +155,16 @@ private struct PlumaMenuBarView: View {
         }
 
         Divider()
+
+        if permissions.hasMissingRequired {
+            Button {
+                PermissionGuideController.shared.begin(kinds: permissions.missingRequired)
+            } label: {
+                Label("Finish setup…", systemImage: "checkmark.shield")
+            }
+
+            Divider()
+        }
 
         Toggle(isOn: $autocomplete.isEnabled) {
             Label(

@@ -44,6 +44,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             object: nil
         )
         updateActivationPolicy()
+
+        if !PlumaApp.isRunningTests {
+            startPermissionSetup()
+        }
+    }
+
+    /// Keeps permission state fresh, resumes a guide a restart interrupted, and
+    /// on a first launch that is missing access opens the window where the
+    /// setup card is waiting — it never opens System Settings unasked.
+    private func startPermissionSetup() {
+        let center = PermissionCenter.shared
+        center.start()
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            Task { @MainActor in PermissionCenter.shared.refresh() }
+        }
+        Task { @MainActor [weak self] in
+            // Let the scenes and the Caps Lock expander finish starting first.
+            try? await Task.sleep(for: .milliseconds(1500))
+            center.refresh()
+            if Preferences.permissionGuideInProgress() {
+                PermissionGuideController.shared.resumeIfNeeded()
+            } else if center.hasMissingRequired, !Preferences.permissionGuideOffered() {
+                Preferences.setPermissionGuideOffered(true)
+                MainNavigation.shared.navigate(to: .overview)
+                self?.showMainWindow()
+            }
+        }
     }
 
     @objc private func windowVisibilityChanged(_ notification: Notification) {
@@ -80,7 +111,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Raises the main window if SwiftUI still holds it (a closed `Window`
     /// scene keeps its NSWindow), otherwise asks the always-alive menu bar
     /// label to open it via `openWindow`.
-    private func showMainWindow() {
+    func showMainWindow() {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         let main = NSApp.windows.first { window in
