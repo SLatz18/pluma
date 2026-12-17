@@ -94,7 +94,7 @@ final class WritingBarTests: XCTestCase {
     }
 
     @MainActor
-    func testBarAndCaretAppearTogetherAndLeaveOnDismiss() throws {
+    func testBarAndCaretAppearTogetherAndLeaveOnDismiss() async throws {
         guard let screen = NSScreen.screens.first else { throw XCTSkip("Display required") }
         let overlay = SuggestionOverlayController()
         let caret = CaretGeometry(
@@ -111,7 +111,7 @@ final class WritingBarTests: XCTestCase {
         defer { overlay.hide() }
         overlay.show(.ghost(text: " after the meeting", caret: caret, style: .suggestion,
                             fieldFrame: nil), from: .autocomplete)
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        await drainPresentationQueue()
         let windows = NSApp.windows.filter { !previous.contains(ObjectIdentifier($0)) && $0.isVisible }
         let bar = try XCTUnwrap(windows.first { $0.contentView is WritingBarView })
         let ghost = try XCTUnwrap(windows.first { $0.contentView is GhostTextView })
@@ -124,10 +124,41 @@ final class WritingBarTests: XCTestCase {
         let close = try XCTUnwrap(bar.contentView?.subviews.compactMap { $0 as? NSButton }.last)
         close.performClick(nil)
         XCTAssertTrue(dismissed)
-        RunLoop.main.run(until: Date().addingTimeInterval(0.45))
-        XCTAssertFalse(bar.isVisible)
-        XCTAssertFalse(ghost.isVisible)
+        await drainPresentationQueue()
         XCTAssertNil(overlay.owner)
+        XCTAssertFalse(bar.isVisible)
+        XCTAssertFalse(ghost.isVisible, "The dismissed suggestion should leave with its controls")
+    }
+
+    @MainActor
+    func testQueuedDismissalDoesNotRemoveANewerOffer() async throws {
+        guard let screen = NSScreen.screens.first else { throw XCTSkip("Display required") }
+        let overlay = SuggestionOverlayController()
+        let caret = CaretGeometry(
+            rect: CGRect(x: screen.frame.midX, y: screen.frame.height / 2, width: 1, height: 18),
+            source: .exactCaret
+        )
+        overlay.show(.ghost(text: " first", caret: caret, style: .suggestion, fieldFrame: nil),
+                     from: .autocomplete)
+        await drainPresentationQueue()
+        overlay.hide(from: .autocomplete)
+        overlay.show(.ghost(text: " next", caret: caret, style: .suggestion, fieldFrame: nil),
+                     from: .autocomplete)
+        await drainPresentationQueue()
+        XCTAssertEqual(overlay.owner, .autocomplete)
+        XCTAssertTrue(overlay.isVisible)
+        XCTAssertEqual(overlay.barMode, .completion)
+        overlay.hide()
+        await drainPresentationQueue()
+        XCTAssertFalse(overlay.isVisible)
+    }
+
+    /// Presentation and dismissal both enqueue work on the main queue.
+    @MainActor
+    private func drainPresentationQueue() async {
+        await withCheckedContinuation { done in
+            DispatchQueue.main.async { done.resume() }
+        }
     }
 
     @MainActor

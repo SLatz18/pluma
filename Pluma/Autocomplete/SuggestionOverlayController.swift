@@ -850,6 +850,7 @@ final class SuggestionOverlayController {
     }
 
     func hide() {
+        let dismissCompletion = currentOwner == .autocomplete
         currentOwner = nil
         pendingContent = nil
         pendingPlacement = nil
@@ -859,7 +860,9 @@ final class SuggestionOverlayController {
         presentBar(nil, at: nil)
         DispatchQueue.main.async { [weak self] in
             guard let self, self.hideGeneration == generation, let panel, panel.isVisible else { return }
-            guard !reduceMotion else {
+            // The bar orders out on this turn. Retire its inline text with it,
+            // even if AppKit is still animating the initial presentation.
+            if reduceMotion || (dismissCompletion && panel.contentView === ghost) {
                 panel.orderOut(nil)
                 return
             }
