@@ -48,7 +48,8 @@ xcodebuild -project Pluma.xcodeproj -scheme Pluma -configuration Debug \
   WHEN → THEN → RESULT flow, and overlay presentations (`DS.*`).
 - `Views/MainWindowView.swift` — the single window (`Window` scene, no
   Settings scene). Compact keeps all five tabs visible when the gear opens
-  Settings. Done, Escape and the active gear return to the last tool.
+  Settings. AI & models, Writing & style, Keyboard, Privacy & permissions and
+  Developer expand in place. Done, Escape and the active gear return to the last tool.
   The persistent pluma.useClassicSidebar flag under Settings → Developer
   restores the split view. Classic exposes it in General. Both
   use MainNavigation and the same controllers. Pages: Overview / Rewrite / Autocomplete / Dictation /
@@ -63,7 +64,8 @@ xcodebuild -project Pluma.xcodeproj -scheme Pluma -configuration Debug \
 - `Services/OpenAICredentials.swift` — the sole observable OpenAI credential
   presence/validation state. The secret itself stays in Keychain and engines
   read it only at request time. Views must not add local `hasKey` state or a
-  second key editor.
+  second key editor. Route all requests through throwing OpenAIEndpoint URL
+  builders. An incomplete custom selection must fail before making a request.
 - `Providers/RewriteRunner.swift` — chain runner. The `@MainActor` variant
   reports progress; the nonisolated variant exists because the macOS Services
   handler blocks its thread on a semaphore (a MainActor hop would deadlock).

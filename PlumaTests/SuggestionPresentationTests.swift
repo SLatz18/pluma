@@ -25,6 +25,22 @@ final class SuggestionPresentationTests: XCTestCase {
         XCTAssertTrue(Preferences.inlineSuggestions(from: defaults))
     }
 
+    func testTranscriptPlacementNeverMovesLegacyOrExplicitAutocomplete() {
+        for legacy in [false, true] {
+            defaults.set(legacy, forKey: Preferences.inlineSuggestionsKey)
+            defaults.removeObject(forKey: Preferences.inlineCompletionsKey)
+            defaults.removeObject(forKey: Preferences.inlineDictationKey)
+            XCTAssertEqual(Preferences.inlineDictation(from: defaults), legacy)
+            Preferences.setInlineDictation(!legacy, to: defaults)
+            XCTAssertEqual(Preferences.inlineSuggestions(from: defaults), legacy)
+            XCTAssertEqual(Preferences.inlineDictation(from: defaults), !legacy)
+            Preferences.setInlineSuggestions(!legacy, to: defaults)
+            Preferences.setInlineDictation(legacy, to: defaults)
+            XCTAssertEqual(Preferences.inlineSuggestions(from: defaults), !legacy)
+            XCTAssertEqual(Preferences.inlineDictation(from: defaults), legacy)
+        }
+    }
+
     func testAutocompletePopupLeavesThePreviousDictationStyleAlone() {
         defaults.set(true, forKey: Preferences.inlineSuggestionsKey)
         Preferences.setInlineSuggestions(false, to: defaults)

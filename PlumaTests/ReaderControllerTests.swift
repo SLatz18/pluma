@@ -516,27 +516,36 @@ final class ReaderControllerTests: XCTestCase {
         XCTAssertEqual(controller.activity, .idle)
     }
 
+    func testIncompleteCustomSelectionDoesNotRouteToOpenAI() {
+        Preferences.setCloudUseCustomEndpoint(true, to: defaults)
+        for address in ["", "http://insecure.example", "https://"] {
+            Preferences.setCloudBaseURLString(address, to: defaults)
+            XCTAssertThrowsError(try OpenAIEndpoint.url("models", from: defaults))
+            XCTAssertThrowsError(try OpenAIEndpoint.websocketURL("realtime", from: defaults))
+        }
+    }
+
     func testCloudEndpointDefaultsToOpenAIAndAcceptsCustomBase() {
         XCTAssertEqual(
-            OpenAIEndpoint.baseURL(from: defaults).absoluteString,
+            try OpenAIEndpoint.baseURL(from: defaults).absoluteString,
             "https://api.openai.com/v1"
         )
         Preferences.setCloudBaseURLString("https://example.com/openai/v1", to: defaults)
         XCTAssertEqual(
-            OpenAIEndpoint.baseURL(from: defaults).absoluteString,
+            try OpenAIEndpoint.baseURL(from: defaults).absoluteString,
             "https://example.com/openai/v1"
         )
         XCTAssertEqual(
-            OpenAIEndpoint.url("audio/speech", from: defaults).absoluteString,
+            try OpenAIEndpoint.url("audio/speech", from: defaults).absoluteString,
             "https://example.com/openai/v1/audio/speech"
         )
         XCTAssertEqual(
-            OpenAIEndpoint.websocketURL("realtime?intent=transcription", from: defaults).absoluteString,
+            try OpenAIEndpoint.websocketURL("realtime?intent=transcription", from: defaults).absoluteString,
             "wss://example.com/openai/v1/realtime?intent=transcription"
         )
         Preferences.setCloudBaseURLString("", to: defaults)
         XCTAssertEqual(
-            OpenAIEndpoint.baseURL(from: defaults).absoluteString,
+            try OpenAIEndpoint.baseURL(from: defaults).absoluteString,
             "https://api.openai.com/v1"
         )
     }
@@ -551,7 +560,7 @@ final class ReaderControllerTests: XCTestCase {
         // Flipping to OpenAI keeps the URL but routes to the default host.
         Preferences.setCloudUseCustomEndpoint(false, to: defaults)
         XCTAssertEqual(
-            OpenAIEndpoint.baseURL(from: defaults).absoluteString,
+            try OpenAIEndpoint.baseURL(from: defaults).absoluteString,
             "https://api.openai.com/v1"
         )
         XCTAssertEqual(
@@ -562,7 +571,7 @@ final class ReaderControllerTests: XCTestCase {
         // Flipping back restores the custom destination without retyping.
         Preferences.setCloudUseCustomEndpoint(true, to: defaults)
         XCTAssertEqual(
-            OpenAIEndpoint.baseURL(from: defaults).absoluteString,
+            try OpenAIEndpoint.baseURL(from: defaults).absoluteString,
             "https://example.com/openai/v1"
         )
     }

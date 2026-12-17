@@ -60,7 +60,7 @@ struct ReaderView: View {
             applyNavigationFocus(focus)
         }
         .onChange(of: credentials.revision) {
-            controller.refreshOpenAITTSCatalog()
+            if controller.speechProvider == .openAI { controller.refreshOpenAITTSCatalog() }
         }
     }
 
@@ -144,7 +144,7 @@ struct ReaderView: View {
             DSPipelineConnector()
 
             DSBadge(
-                text: controller.speechProvider.title,
+                text: controller.speechProvider == .openAI ? credentials.cloudTitle : controller.speechProvider.title,
                 tone: .neutral,
                 systemImage: controller.speechProvider.symbolName
             )
@@ -171,13 +171,13 @@ struct ReaderView: View {
     private var speechProviderSection: some View {
         DSSection(
             "Speech",
-            detail: "Choose the voice engine. Apple stays on this Mac; OpenAI or a custom endpoint sends text for synthesis.",
+            detail: "Choose the voice engine. Apple uses this Mac. Cloud speech sends text to your selected endpoint.",
             identifier: NavigationFocus.readerSpeech.scrollTarget
         ) {
             LazyVGrid(columns: columns, spacing: DS.Spacing.medium) {
                 ForEach(ReaderSpeechProviderChoice.allCases) { provider in
                     RecipeActionCard(
-                        title: provider.title,
+                        title: provider == .openAI ? credentials.cloudTitle : provider.title,
                         subtitle: provider.detail,
                         symbolName: provider.symbolName,
                         tint: DS.Feature.reader.color,
@@ -292,7 +292,7 @@ struct ReaderView: View {
             "Model",
             detail: controller.selectedOpenAIModelDetail
         ) {
-            Picker("OpenAI TTS model", selection: $controller.openAITTSModelID) {
+            Picker("Speech model", selection: $controller.openAITTSModelID) {
                 ForEach(controller.openAIModels) { model in
                     Text(model.title).tag(model.id)
                 }
@@ -333,7 +333,7 @@ struct ReaderView: View {
                     }
                 }
                 .controlSize(.small)
-                .disabled(controller.isRefreshingOpenAICatalog || !credentials.hasKey)
+                .disabled(controller.isRefreshingOpenAICatalog || !credentials.hasKey || !credentials.isEndpointEntryValid)
 
                 Spacer()
             }
@@ -355,7 +355,7 @@ struct ReaderView: View {
             text: compact && !credentials.isEndpointEntryValid
                 ? "Enter a valid HTTPS address for your speech endpoint."
                 : credentials.state.detail,
-            actionTitle: "Manage in AI"
+            actionTitle: "AI & models"
         ) {
             navigation.navigate(
                 to: .ai,
@@ -556,7 +556,7 @@ struct ReaderView: View {
     }
 
     private var openAIVoicePicker: some View {
-        Picker("OpenAI voice", selection: $controller.openAIVoiceID) {
+        Picker("Cloud voice", selection: $controller.openAIVoiceID) {
             ForEach(controller.openAIVoiceOptions) { voice in
                 Text(voice.title).tag(voice.id)
             }
@@ -595,17 +595,10 @@ struct ReaderView: View {
             detail: controller.speechProvider.isLocal
                 ? nil : "Sends text to \(OpenAIEndpoint.destinationName()) for speech."
         ) {
-            Picker("Speech engine", selection: $controller.speechProvider) {
-                ForEach(ReaderSpeechProviderChoice.allCases) { provider in
-                    Text(provider == .openAI && credentials.isEndpointCustom ? "Custom endpoint" : provider.title)
-                        .tag(provider)
-                        .disabled(provider == .openAI && !credentials.isEndpointEntryValid)
-                }
-            }
-            .labelsHidden()
-            .frame(width: 220)
-            .focused($isCompactSpeechFocused)
-            .accessibilityIdentifier("compact-reader-speech-engine")
+            CloudEnginePicker(title: "Speech engine", selection: $controller.speechProvider)
+                .frame(width: 220)
+                .focused($isCompactSpeechFocused)
+                .accessibilityIdentifier("compact-reader-speech-engine")
         }
         .frame(minHeight: 44)
         .id(NavigationFocus.readerSpeech.scrollTarget)

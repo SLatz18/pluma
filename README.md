@@ -49,11 +49,13 @@ and a deliberate AppKit overlay — under Swift 6 strict concurrency.
 In Rex, drag to highlight text and press your selection rewrite shortcut.
 If Rex copies on selection, Pluma can use that copy for 30 seconds in the
 same terminal. The preview offers **Copy** so you control where to paste it.
-Under Autocomplete, choose **Popup** in Compact or turn off **Draw suggestions in the line** in the classic sidebar to show the
-suggested words and shortcuts together in the bottom popup.
+Choose **Popup** under Autocomplete to show suggested words and shortcuts
+together, or **Inline** to place words at the caret. Dictation has its own
+**Live transcript** choice. The two settings start with your previous
+preference and can now be changed independently.
 
 Default hotkeys use Caps Lock chords (⇪E rewrite, ⇪R rewrite what I copied,
-⇪Space dictate, ⇪D draft a reply, ⇪L read). Turn on
+⇪Space dictate, ⇪D draft a reply, ⇪L read, ⇪4 clipboard history). Turn on
 **Caps Lock shortcuts** in Settings → Keyboard, or keep using
 [Hyperkey](https://hyperkey.app), or record any ordinary shortcut in-app with
 **Change…**.
@@ -63,9 +65,20 @@ bar to open Settings in place. Click **Done**, press **Esc** or click the
 gear again to return to your last tool. You can also switch tabs directly.
 Your Reader draft stays in memory while you navigate.
 
-Choose engines on each tool's page. Autocomplete and Dictation share the
-same context and style controls. Click the engine on Overview for advanced
-model settings and the shared OpenAI credential.
+- **AI & models** is the first section in Settings. You can also open it
+  from Overview. Rewrite, Autocomplete and Reader summaries share a writing
+  engine. Dictation transcription, speech cleanup and Reader speech each
+  have their own engine. Writing and cleanup share the selected Ollama model
+  when both use Ollama.
+- **Cloud access** under AI & models manages the shared endpoint and API key.
+  Choosing Custom URL requires a valid HTTPS address before cloud requests can
+  run. Switching back to OpenAI keeps your saved custom address.
+- **Writing & style** groups screen context, conversation awareness, learned
+  style, spelling engine and the style profile. Autocomplete and Dictation
+  link here directly.
+- **Keyboard** lets you change all six shortcuts. With Caps Lock shortcuts
+  and Tap for Caps Lock enabled, adjust the longest press counted as a tap.
+- **Privacy & permissions** shows access, processing and stored writing data.
 
 To restore the original layout, open **Settings → Developer**, turn on
 **Developer mode**, then enable **Use classic sidebar**. In Classic, turn off

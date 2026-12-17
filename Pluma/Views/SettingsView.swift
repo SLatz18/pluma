@@ -48,21 +48,33 @@ enum SettingsDestination: String, CaseIterable, Identifiable {
     }
 }
 
+/// The gear opens a collapsed list. A link from a tool opens just its section.
+enum CompactSettingsGroup: String, CaseIterable {
+    case ai, writing, keyboard, privacy, developer
+
+    init?(destination: SettingsDestination) {
+        switch destination {
+        case .general: return nil
+        case .ai: self = .ai
+        case .writing: self = .writing
+        case .privacy: self = .privacy
+        }
+    }
+}
+
 /// One settings destination rendered as an ordinary main-window page, so
 /// settings navigate exactly like features do.
 struct SettingsPageView: View {
     let destination: SettingsDestination
 
-    private enum CompactGroup: String { case keyboard, privacy, developer }
-
     @Environment(\.compactWindow) private var compact
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var permissions = PermissionCenter.shared
-    @State private var expandedGroup: CompactGroup?
+    @State private var expandedGroup: CompactSettingsGroup?
 
     init(destination: SettingsDestination) {
         self.destination = destination
-        _expandedGroup = State(initialValue: destination == .privacy ? .privacy : .keyboard)
+        _expandedGroup = State(initialValue: CompactSettingsGroup(destination: destination))
     }
 
     @EnvironmentObject private var model: RewriteViewModel
@@ -95,7 +107,7 @@ struct SettingsPageView: View {
 
     var body: some View {
         Group {
-            if compact && (destination == .general || destination == .privacy) {
+            if compact {
                 compactSettings
             } else {
                 destinationPage
@@ -146,7 +158,7 @@ struct SettingsPageView: View {
 
     private var destinationPage: some View {
         DSPage(
-            title: compact && destination == .writing ? "Style profile" : destination.title,
+            title: destination.title,
             subtitle: destination.subtitle,
             scrollTarget: pageScrollTarget,
             pageIdentifier: "settings-\(destination.rawValue)",
@@ -156,7 +168,7 @@ struct SettingsPageView: View {
             case .general:
                 generalContent
             case .ai:
-                if !compact { DSContextualBackLink(page: .ai) }
+                DSContextualBackLink(page: .ai)
                 AISettingsContent()
             case .writing:
                 writingContent
@@ -187,29 +199,72 @@ struct SettingsPageView: View {
             CompactSettingsHeader(title: "Settings", identifier: "settings-\(destination.rawValue)")
                 .padding(.horizontal, 25)
 
-            ScrollView {
-                VStack(spacing: 9) {
-                    appControls
-                    compactSection(.keyboard, "Keyboard", icon: "keyboard", tint: DS.Compact.accent,
-                                   status: keyboardSummary) {
-                        keyboardControls
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(spacing: 9) {
+                        appControls
+                        ForEach(CompactSettingsGroup.allCases, id: \.self) { group in
+                            section(group).id(group)
+                        }
                     }
-                    compactSection(.privacy, "Privacy & permissions", icon: "checkmark.shield",
-                                   tint: DS.Feature.shortcut.color, status: permissionSummary) {
-                        permissionControls
-                    }
-                    compactSection(.developer, "Developer", icon: "chevron.left.forwardslash.chevron.right",
-                                   tint: .cyan, status: developer.isUnlocked ? "On" : "Off") {
-                        developerControls
+                    .padding(.horizontal, 25)
+                    .padding(.bottom, DS.Spacing.large)
+                }
+                .task(id: expandedGroup) {
+                    guard let group = expandedGroup else { return }
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
+                    if group == .ai, destination == .ai, let target = pageScrollTarget {
+                        proxy.scrollTo(target, anchor: .top)
+                    } else {
+                        proxy.scrollTo(group, anchor: .top)
                     }
                 }
-                .padding(.horizontal, 25)
-                .padding(.bottom, DS.Spacing.large)
             }
         }
         .padding(.top, DS.Spacing.large)
         .onChange(of: destination) { _, target in
-            expandedGroup = target == .privacy ? .privacy : .keyboard
+            expandedGroup = CompactSettingsGroup(destination: target)
+        }
+    }
+
+    @ViewBuilder
+    private func section(_ group: CompactSettingsGroup) -> some View {
+        switch group {
+        case .ai:
+            compactSection(.ai, "AI & models", icon: "sparkles", tint: DS.Compact.accent,
+                           status: model.provider.title) {
+                VStack(alignment: .leading, spacing: DS.Spacing.large) {
+                    AISettingsContent()
+                }
+                .padding(.vertical, DS.Spacing.medium)
+            }
+        case .writing:
+            compactSection(.writing, "Writing & style", icon: "pencil.line",
+                           tint: DS.Feature.autocomplete.color,
+                           status: styleProfile.isEmpty ? "Context & spelling" : "Style profile added") {
+                writingContent
+            }
+        case .keyboard:
+            compactSection(.keyboard, "Keyboard", icon: "keyboard", tint: DS.Compact.accent,
+                           status: keyboardSummary) {
+                keyboardControls
+                Divider()
+                TapDurationControl()
+                    .disabled(!capsShortcutsBinding.wrappedValue || !capsTapTogglesBinding.wrappedValue)
+                Divider()
+                ShortcutSettings()
+            }
+        case .privacy:
+            compactSection(.privacy, "Privacy & permissions", icon: "checkmark.shield",
+                           tint: DS.Feature.shortcut.color, status: permissionSummary) {
+                permissionControls
+            }
+        case .developer:
+            compactSection(.developer, "Developer", icon: "chevron.left.forwardslash.chevron.right",
+                           tint: .cyan, status: developer.isUnlocked ? "On" : "Off") {
+                developerControls
+            }
         }
     }
 
@@ -248,7 +303,7 @@ struct SettingsPageView: View {
     }
 
     private func compactSection<Content: View>(
-        _ group: CompactGroup, _ title: String, icon: String, tint: Color, status: String,
+        _ group: CompactSettingsGroup, _ title: String, icon: String, tint: Color, status: String,
         @ViewBuilder content: () -> Content
     ) -> some View {
         let expanded = expandedGroup == group
@@ -284,7 +339,7 @@ struct SettingsPageView: View {
                     Divider()
                     content()
                 }
-                .padding(.leading, 30 + DS.Spacing.medium)
+                .padding(.leading, group == .ai || group == .writing ? 0 : 30 + DS.Spacing.medium)
             }
         }
         .padding(.horizontal, DS.Spacing.large)
@@ -510,6 +565,16 @@ struct SettingsPageView: View {
                 .dsCard()
             }
 
+            DSSection("Keyboard shortcuts") {
+                VStack(spacing: 0) {
+                    TapDurationControl()
+                        .disabled(!capsShortcutsBinding.wrappedValue || !capsTapTogglesBinding.wrappedValue)
+                    DSRowDivider()
+                    ShortcutSettings()
+                }
+                .dsCard()
+            }
+
             DSSection("App behavior") {
                 VStack(spacing: 0) {
                     DSToggleRow(
@@ -625,7 +690,9 @@ struct SettingsPageView: View {
 
     private var writingContent: some View {
         Group {
-            if !compact {
+            if compact {
+                CompactWritingSettings()
+            } else {
                 DSSection("Context and personalization") {
                     VStack(spacing: 0) {
                         DSToggleRow(
@@ -651,7 +718,7 @@ struct SettingsPageView: View {
                 }
             }
 
-            DSSection(compact ? "Writing guide" : "Style profile") {
+            DSSection("Style profile") {
                 VStack(alignment: .leading, spacing: DS.Spacing.medium) {
                     Text(
                         styleProfile.isEmpty
@@ -676,6 +743,7 @@ struct SettingsPageView: View {
                 }
                 .dsCard()
             }
+            .padding(.vertical, compact ? DS.Spacing.medium : 0)
         }
     }
 

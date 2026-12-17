@@ -158,6 +158,18 @@ final class RewriteViewModel: ObservableObject {
         return [ollamaModel] + availableOllamaModels
     }
 
+    // Cleanup may use Ollama even when writing uses Apple.
+    func refreshCleanupModels() async {
+        if provider == .ollama {
+            await refreshStatus()
+            return
+        }
+        let names = (try? await fetchModels()) ?? []
+        guard !Task.isCancelled, provider != .ollama else { return }
+        availableOllamaModels = names
+        if ollamaModel.isEmpty, let first = names.first { setOllamaModel(first) }
+    }
+
     func refreshStatus() async {
         let id = UUID()
         statusID = id

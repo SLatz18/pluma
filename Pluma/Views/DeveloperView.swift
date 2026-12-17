@@ -5,6 +5,7 @@ import SwiftUI
 /// the consumer pages stay clean, and everything on it starts on `.onAppear`
 /// and stops on `.onDisappear` so it costs nothing when you are not looking.
 struct DeveloperView: View {
+    @Environment(\.compactWindow) private var compact
     @EnvironmentObject private var developer: DeveloperMode
     @EnvironmentObject private var dictation: DictationController
     @EnvironmentObject private var autocomplete: AutocompleteCoordinator
@@ -268,19 +269,21 @@ struct DeveloperView: View {
 
                 Divider()
 
-                DSToggleRow(
-                    title: "Use Apple Intelligence for spelling",
-                    detail: "On by default. Uses the on-device model with preceding words and grammar. Turn off to compare against the Mac spelling dictionary instead. Shares one Apple Intelligence session with rewrite and autocomplete.",
-                    isOn: Binding(
-                        get: { autocomplete.spellCorrectionEngine == .appleIntelligence },
-                        set: { on in
-                            autocomplete.spellCorrectionEngine = on ? .appleIntelligence : .dictionary
-                        }
-                    ),
-                    disabled: !autocomplete.spellCorrectionEnabled || !autocomplete.isPermissionGranted
-                )
+                if !compact {
+                    DSToggleRow(
+                        title: "Use Apple Intelligence for spelling",
+                        detail: "On by default. Uses the on-device model with preceding words and grammar. Turn off to compare against the Mac spelling dictionary instead. Shares one Apple Intelligence session with rewrite and autocomplete.",
+                        isOn: Binding(
+                            get: { autocomplete.spellCorrectionEngine == .appleIntelligence },
+                            set: { on in
+                                autocomplete.spellCorrectionEngine = on ? .appleIntelligence : .dictionary
+                            }
+                        ),
+                        disabled: !autocomplete.spellCorrectionEnabled || !autocomplete.isPermissionGranted
+                    )
 
-                Divider()
+                    Divider()
+                }
 
                 HStack {
                     Text(autocomplete.tuning == .standard ? "Shipped values" : "Changed from shipped")

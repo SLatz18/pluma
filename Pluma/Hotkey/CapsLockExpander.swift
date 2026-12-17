@@ -247,6 +247,17 @@ final class CapsLockExpander: ObservableObject {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        tapThreshold = Preferences.capsTapThreshold(from: defaults)
+    }
+
+    @Published private(set) var tapThreshold: TimeInterval
+
+    /// A timing adjustment needs no new HID mapping or hotkey registration.
+    func setTapThreshold(_ seconds: TimeInterval) {
+        Preferences.setCapsTapThreshold(seconds, to: defaults)
+        tapThreshold = Preferences.capsTapThreshold(from: defaults)
+        tapState.configure(tapToggles: Preferences.capsTapTogglesCapsLock(from: defaults),
+                           threshold: tapThreshold)
     }
 
     func startMonitoring() {

@@ -37,7 +37,14 @@ final class PlumaNavigationUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["settings-general"].waitForExistence(timeout: 2))
         let controls = app.descendants(matching: .any)
         XCTAssertFalse(controls["nav-general"].exists)
-        XCTAssertTrue(controls["compact-caps-shortcuts"].exists)
+        for group in ["ai", "writing", "keyboard", "privacy", "developer"] {
+            XCTAssertTrue(controls["compact-section-\(group)"].isHittable)
+        }
+        XCTAssertFalse(controls["compact-caps-shortcuts"].exists)
+        controls["compact-section-keyboard"].click()
+        XCTAssertTrue(controls["caps-tap-duration"].waitForExistence(timeout: 2))
+        XCTAssertTrue(controls["keyboard-clipboardHistory"].firstMatch.exists)
+        controls["compact-section-keyboard"].click()
         controls["compact-section-privacy"].click()
         XCTAssertTrue(controls["compact-data-details"].waitForExistence(timeout: 2))
         controls["compact-section-developer"].click()
@@ -91,13 +98,33 @@ final class PlumaNavigationUITests: XCTestCase {
         XCTAssertEqual(draft.value as? String, "Keep this draft")
     }
 
-    func testStyleProfileReturnsToTheToolThatOpenedIt() {
+    func testGearExposesCloudAccessAndWritingInPlace() {
+        let controls = app.descendants(matching: .any)
+        XCTAssertTrue(controls["open-compact-settings"].waitForExistence(timeout: 5))
+        controls["open-compact-settings"].click()
+        let size = app.windows.firstMatch.frame.size
+        controls["compact-section-ai"].click()
+        XCTAssertTrue(controls["ai-endpoint-choice"].waitForExistence(timeout: 2))
+        XCTAssertTrue(controls["ai-endpoint-choice"].isHittable)
+        XCTAssertTrue(controls["ai-writing-engine"].exists)
+        controls["compact-section-ai"].click()
+        controls["compact-section-writing"].click()
+        XCTAssertTrue(controls["compact-spelling-engine"].waitForExistence(timeout: 2))
+        XCTAssertFalse(controls["ai-endpoint-choice"].exists)
+        XCTAssertEqual(app.windows.firstMatch.frame.size, size)
+    }
+
+    func testWritingSettingsReturnToTheToolThatOpenedThem() {
         let controls = app.descendants(matching: .any)
         for tool in ["autocomplete", "dictation"] {
             XCTAssertTrue(controls["nav-\(tool)"].waitForExistence(timeout: 5))
             controls["nav-\(tool)"].click()
+            if tool == "dictation" {
+                XCTAssertTrue(controls["dictation-transcript-placement"].waitForExistence(timeout: 2))
+            }
             controls["shared-setting-writing"].click()
             XCTAssertTrue(controls["settings-writing"].waitForExistence(timeout: 2))
+            XCTAssertTrue(controls["compact-spelling-engine"].exists)
             controls["close-compact-settings"].click()
             XCTAssertTrue(controls["\(tool)-page"].waitForExistence(timeout: 2))
         }

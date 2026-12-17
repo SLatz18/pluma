@@ -6,6 +6,7 @@ struct OverviewView: View {
     @EnvironmentObject private var model: RewriteViewModel
     @EnvironmentObject private var autocomplete: AutocompleteCoordinator
     @EnvironmentObject private var dictation: DictationController
+    @EnvironmentObject private var credentials: OpenAICredentials
     @EnvironmentObject private var reader: ReaderController
 
     @Environment(\.compactWindow) private var compact
@@ -255,9 +256,18 @@ struct OverviewView: View {
             .compactSurface()
             HStack {
                 Button {
-                    MainNavigation.shared.navigate(to: .ai, focus: .aiWriting)
+                    MainNavigation.shared.select(.ai)
                 } label: {
-                    Label(model.provider.title, systemImage: "sparkles")
+                    HStack(spacing: DS.Spacing.small) {
+                        Label("AI & models", systemImage: "sparkles")
+                            .fontWeight(.medium)
+                        Text(model.provider.title).foregroundStyle(.secondary)
+                        Image(systemName: "chevron.right").font(.caption)
+                    }
+                    .foregroundStyle(DS.Compact.accent)
+                    .padding(.horizontal, DS.Spacing.medium)
+                    .padding(.vertical, DS.Spacing.small)
+                    .compactSurface(fill: DS.Compact.accent.opacity(0.09))
                 }
                 .accessibilityIdentifier("shared-setting-ai")
                 Spacer()
@@ -279,8 +289,8 @@ struct OverviewView: View {
         switch feature.id {
         case .rewrite: return model.chainDisplay
         case .autocomplete: return autocomplete.inlineSuggestions ? "Inline with shortcuts" : "Popup with shortcuts"
-        case .dictation: return dictation.provider.title
-        case .reader: return reader.speechProvider.title
+        case .dictation: return dictation.provider == .openAI ? credentials.cloudTitle : dictation.provider.title
+        case .reader: return reader.speechProvider == .openAI ? credentials.cloudTitle : reader.speechProvider.title
         }
     }
 

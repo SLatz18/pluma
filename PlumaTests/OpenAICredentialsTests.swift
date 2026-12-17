@@ -60,6 +60,19 @@ final class OpenAICredentialsTests: XCTestCase {
         XCTAssertEqual(credentials.state, .stored)
     }
 
+    func testInvalidCustomEndpointCannotValidateAnExistingKey() async {
+        let credentials = makeCredentials(store: CredentialMemoryStore(key: "test"), validation: .valid)
+        XCTAssertEqual(credentials.cloudTitle, "OpenAI")
+        credentials.useCustomEndpoint = true
+        XCTAssertEqual(credentials.cloudTitle, "Custom endpoint")
+        XCTAssertFalse(credentials.isEndpointEntryValid)
+        await credentials.validate()
+        XCTAssertNotEqual(credentials.state, .ready)
+        credentials.endpointBaseURLString = "https://example.com/v1"
+        await credentials.validate()
+        XCTAssertEqual(credentials.state, .ready)
+    }
+
     func testSaveFailureIsPublishedWithoutClaimingSuccess() async {
         let store = CredentialMemoryStore(saveError: CredentialFixtureError.saveDenied)
         let credentials = makeCredentials(store: store, validation: .valid)
@@ -95,7 +108,7 @@ final class OpenAICredentialsTests: XCTestCase {
         XCTAssertEqual(OpenAICredentialValidator.classify(statusCode: 200), .valid)
         XCTAssertEqual(
             OpenAICredentialValidator.classify(statusCode: 401),
-            .invalid("OpenAI rejected this key. Check the key and its project access.")
+            .invalid("The endpoint rejected this key. Check the key and its project access.")
         )
 
         let offline = OpenAICredentialValidator.classify(

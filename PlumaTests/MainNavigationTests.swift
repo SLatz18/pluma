@@ -3,6 +3,14 @@ import XCTest
 
 @MainActor
 final class MainNavigationTests: XCTestCase {
+    func testCompactSettingsOrderAndInitialSection() {
+        XCTAssertEqual(CompactSettingsGroup.allCases, [.ai, .writing, .keyboard, .privacy, .developer])
+        XCTAssertNil(CompactSettingsGroup(destination: .general))
+        XCTAssertEqual(CompactSettingsGroup(destination: .ai), .ai)
+        XCTAssertEqual(CompactSettingsGroup(destination: .writing), .writing)
+        XCTAssertEqual(CompactSettingsGroup(destination: .privacy), .privacy)
+    }
+
     func testGearOpensDirectlyAndReturnsToEveryTool() {
         let navigation = MainNavigation()
         for tool in MainPage.tools {

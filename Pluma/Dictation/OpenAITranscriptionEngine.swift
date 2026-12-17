@@ -74,6 +74,8 @@ final class OpenAITranscriptionEngine: DictationTranscribing {
         finalTranscript = nil
         socketFailed = false
 
+        let request = try Self.realtimeRequest(key: key)
+
         // The microphone opens before the socket is configured for the same
         // reason it opens before OCR runs: the stream buffers, so nothing spoken
         // in the first moments is lost to setup.
@@ -81,7 +83,7 @@ final class OpenAITranscriptionEngine: DictationTranscribing {
         self.capture = capture
         let stream = try capture.start()
 
-        let socket = session.webSocketTask(with: Self.realtimeRequest(key: key))
+        let socket = session.webSocketTask(with: request)
         self.socket = socket
         socket.resume()
         startReceiving(from: socket)
@@ -200,9 +202,9 @@ final class OpenAITranscriptionEngine: DictationTranscribing {
 
     // MARK: - Payloads
 
-    nonisolated static func realtimeRequest(key: String) -> URLRequest {
+    nonisolated static func realtimeRequest(key: String) throws -> URLRequest {
         var request = URLRequest(
-            url: OpenAIEndpoint.websocketURL("realtime?intent=transcription")
+            url: try OpenAIEndpoint.websocketURL("realtime?intent=transcription")
         )
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         request.setValue("realtime=v1", forHTTPHeaderField: "OpenAI-Beta")

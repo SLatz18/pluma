@@ -224,16 +224,21 @@ final class ReaderController: ObservableObject {
         voiceIdentifier = preferred
     }
 
+    private var catalogRequestID: UUID?
+
     func refreshOpenAITTSCatalog() {
-        guard isRefreshingOpenAICatalog == false else { return }
+        // A response from the previous endpoint must not change a newer selection.
+        let requestID = UUID()
+        catalogRequestID = requestID
         isRefreshingOpenAICatalog = true
         openAICatalogStatus = openAIKeyPresent()
-            ? "Checking model availability with OpenAI…"
+            ? "Checking model availability with \(OpenAIEndpoint.destinationName(from: defaults))…"
             : "Voices come from OpenAI’s documented catalog. Add an API key to check model availability."
 
         Task { @MainActor [weak self] in
             guard let self else { return }
             let snapshot = await OpenAITTSCatalogClient.fetch()
+            guard self.catalogRequestID == requestID else { return }
             self.applyOpenAICatalog(snapshot)
             self.isRefreshingOpenAICatalog = false
         }
@@ -257,7 +262,7 @@ final class ReaderController: ObservableObject {
         if let errorMessage = snapshot.errorMessage, snapshot.modelsFromAPI == false {
             openAICatalogStatus = errorMessage
         } else if snapshot.modelsFromAPI {
-            openAICatalogStatus = "Confirmed \(snapshot.models.count) available TTS model\(snapshot.models.count == 1 ? "" : "s") with OpenAI. Voice names use OpenAI’s documented catalog."
+            openAICatalogStatus = "Confirmed \(snapshot.models.count) available TTS model\(snapshot.models.count == 1 ? "" : "s") with \(OpenAIEndpoint.destinationName(from: defaults)). Voice names use OpenAI’s documented catalog."
         } else {
             openAICatalogStatus = "Showing OpenAI’s documented voice catalog and fallback models."
         }

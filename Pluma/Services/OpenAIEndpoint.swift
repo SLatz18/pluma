@@ -7,8 +7,18 @@ import Foundation
 enum OpenAIEndpoint {
     static let defaultBaseURL = URL(string: "https://api.openai.com/v1")!
 
-    static func baseURL(from defaults: UserDefaults = .standard) -> URL {
-        customBaseURL(from: defaults) ?? defaultBaseURL
+    struct InvalidAddress: LocalizedError {
+        var errorDescription: String? { "Enter a valid HTTPS address in AI & models." }
+    }
+
+    // A selection is a routing decision. An incomplete custom URL must never
+    // send a key, text or audio to the default service instead.
+    static func baseURL(from defaults: UserDefaults = .standard) throws -> URL {
+        guard Preferences.cloudUseCustomEndpoint(from: defaults) else { return defaultBaseURL }
+        guard let address = validatedBaseURL(Preferences.cloudBaseURLString(from: defaults)) else {
+            throw InvalidAddress()
+        }
+        return address
     }
 
     static func customBaseURL(from defaults: UserDefaults = .standard) -> URL? {
@@ -36,19 +46,19 @@ enum OpenAIEndpoint {
 
     /// The base may carry a path prefix (many gateways serve `/openai/v1`),
     /// with or without a trailing slash — preserve it and append the API path.
-    static func url(_ path: String, from defaults: UserDefaults = .standard) -> URL {
-        baseURL(from: defaults).appendingPathComponent(path)
+    static func url(_ path: String, from defaults: UserDefaults = .standard) throws -> URL {
+        try baseURL(from: defaults).appendingPathComponent(path)
     }
 
     /// What data-path copy should call the destination, so labels stay truthful
     /// when the cloud path points somewhere other than OpenAI.
     static func destinationName(from defaults: UserDefaults = .standard) -> String {
-        isCustom(in: defaults) ? "your endpoint" : "OpenAI"
+        Preferences.cloudUseCustomEndpoint(from: defaults) ? "your endpoint" : "OpenAI"
     }
 
     /// The realtime API upgrades the same host to a websocket.
-    static func websocketURL(_ pathAndQuery: String, from defaults: UserDefaults = .standard) -> URL {
-        let base = baseURL(from: defaults)
+    static func websocketURL(_ pathAndQuery: String, from defaults: UserDefaults = .standard) throws -> URL {
+        let base = try baseURL(from: defaults)
         var components = URLComponents(url: base, resolvingAgainstBaseURL: false)!
         components.scheme = "wss"
         let split = pathAndQuery.split(separator: "?", maxSplits: 1)

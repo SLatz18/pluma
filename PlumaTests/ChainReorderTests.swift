@@ -245,6 +245,17 @@ final class ChainReorderTests: XCTestCase {
         XCTAssertEqual(dictation.ollamaModel, "qwen3:4b")
     }
 
+    func testCleanupLoadsLocalChoicesWithoutSwitchingWritingOrLosingSavedModel() async {
+        let defaults = makeDefaults()
+        defaults.set(RewriteProviderChoice.appleIntelligence.rawValue, forKey: Preferences.providerKey)
+        defaults.set("retired-model", forKey: Preferences.ollamaModelKey)
+        let writing = RewriteViewModel(defaults: defaults, fetchModels: { ["installed"] })
+        await writing.refreshCleanupModels()
+        XCTAssertEqual(writing.provider, .appleIntelligence)
+        XCTAssertEqual(writing.ollamaModelOptions, ["retired-model", "installed"])
+        XCTAssertEqual(Preferences.ollamaModel(from: defaults), "retired-model")
+    }
+
     func testOllamaPickerOptionsAlwaysContainStoredModel() {
         let defaults = makeDefaults()
         defaults.set("retired-model", forKey: Preferences.ollamaModelKey)

@@ -13,7 +13,7 @@ struct AutocompleteView: View {
     var body: some View {
         DSFeaturePage(
             .autocomplete,
-            subtitle: "Suggestions appear at the caret while you type in any app."
+            subtitle: "Choose how suggestions appear as you type."
         ) {
             if compact {
                 compactControls
@@ -80,8 +80,8 @@ struct AutocompleteView: View {
             .padding(.horizontal, DS.Spacing.large)
             .compactSurface()
 
-            CompactContextSettings(sharedWith: .dictation)
             CompactWritingEngine(page: .autocomplete)
+            CompactWritingLink()
         }
     }
 

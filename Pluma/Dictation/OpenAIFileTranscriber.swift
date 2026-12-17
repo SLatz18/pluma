@@ -5,8 +5,6 @@ import Foundation
 enum OpenAIFileTranscriber {
     static let model = "gpt-transcribe"
 
-    private static var endpoint: URL { OpenAIEndpoint.url("audio/transcriptions") }
-
     static func transcribe(
         wav: Data,
         keywords: [String],
@@ -17,7 +15,7 @@ enum OpenAIFileTranscriber {
         }
 
         let boundary = "rewrite-\(UUID().uuidString)"
-        var request = URLRequest(url: endpoint)
+        var request = URLRequest(url: try OpenAIEndpoint.url("audio/transcriptions"))
         request.timeoutInterval = RewriteTimeouts.serviceRequest
         request.httpMethod = "POST"
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")

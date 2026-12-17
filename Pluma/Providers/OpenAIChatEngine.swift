@@ -1,8 +1,6 @@
 import Foundation
 
 enum OpenAIChatEngine {
-    private static var endpoint: URL { OpenAIEndpoint.url("responses") }
-
     static func rewrite(
         _ text: String,
         directive: String,
@@ -47,7 +45,7 @@ enum OpenAIChatEngine {
             throw RewriteEngineError.modelUnavailable("Add an OpenAI API key in settings")
         }
 
-        var request = URLRequest(url: endpoint)
+        var request = URLRequest(url: try OpenAIEndpoint.url("responses"))
         request.timeoutInterval = RewriteTimeouts.serviceRequest
         request.httpMethod = "POST"
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")

@@ -6,8 +6,6 @@ import Foundation
 /// a GET endpoint for built-in or custom voices, so voices remain a curated
 /// catalog based on the speech endpoint's documented accepted values.
 enum OpenAITTSCatalogClient {
-    static var modelsEndpoint: URL { OpenAIEndpoint.url("models") }
-
     struct Snapshot: Sendable {
         var models: [OpenAITTSCatalogOption]
         var modelsFromAPI: Bool
@@ -15,7 +13,7 @@ enum OpenAITTSCatalogClient {
     }
 
     static func fetch(
-        endpoint: URL = modelsEndpoint,
+        endpoint: URL? = nil,
         session: URLSession = .shared,
         keyProvider: @Sendable () -> String? = { OpenAIKey.current },
         missingKeyMessage: String = "Add an OpenAI API key to refresh live model options."
@@ -56,11 +54,12 @@ enum OpenAITTSCatalogClient {
     }
 
     static func listModelIDs(
-        endpoint: URL = modelsEndpoint,
+        endpoint: URL? = nil,
         key: String,
         session: URLSession = .shared
     ) async throws -> [String] {
-        var request = URLRequest(url: endpoint)
+        let url = try endpoint ?? OpenAIEndpoint.url("models")
+        var request = URLRequest(url: url)
         request.timeoutInterval = RewriteTimeouts.serviceRequest
         request.httpMethod = "GET"
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")

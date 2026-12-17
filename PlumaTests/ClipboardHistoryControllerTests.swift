@@ -295,6 +295,60 @@ final class ClipboardHistoryControllerTests: XCTestCase {
         XCTAssertEqual(message, "⇪4 is already used by Clipboard History.")
     }
 
+    @MainActor
+    func testSavedHistoryChordReplacesDefaultInRegistrationAndConflicts() {
+        let chord = GlobalShortcut(keyCode: UInt32(kVK_ANSI_H),
+                                   carbonModifiers: UInt32(controlKey | optionKey), display: "⌃⌥H")
+        defaults.set(Int(chord.keyCode), forKey: "pluma.historyShortcut.keyCode")
+        defaults.set(Int(chord.carbonModifiers), forKey: "pluma.historyShortcut.modifiers")
+        defaults.set(chord.display, forKey: "pluma.historyShortcut.display")
+        let controller = ClipboardHistoryController(defaults: defaults)
+        XCTAssertEqual(controller.currentShortcut(), chord)
+        XCTAssertNotNil(Preferences.conflictMessage(for: chord, from: defaults))
+        XCTAssertNil(Preferences.conflictMessage(for: .clipboardHistoryDefault, from: defaults))
+        Preferences.setCapsChordIncludesShift(true, to: defaults)
+        XCTAssertEqual(controller.currentShortcut(), chord)
+    }
+
+    @MainActor
+    func testRecordingHistoryValidatesBeforeReplacingTheLiveShortcut() {
+        var requests: [GlobalShortcut] = []
+        let controller = ClipboardHistoryController(defaults: defaults) { shortcut in
+            requests.append(shortcut)
+            return requests.count == 1 ? nil : "Unavailable"
+        }
+        for reserved in [kVK_ANSI_4, kVK_Space] {
+            controller.recordShortcut(.init(keyCode: UInt32(reserved), carbonModifiers: UInt32(cmdKey), display: "Reserved"))
+            XCTAssertNotNil(controller.shortcutConflict)
+        }
+        controller.recordShortcut(.dictationDefault)
+        XCTAssertNotNil(controller.shortcutConflict)
+        XCTAssertTrue(requests.isEmpty)
+        let chord = GlobalShortcut(keyCode: UInt32(kVK_ANSI_H),
+                                   carbonModifiers: GlobalShortcut.default.carbonModifiers, display: "⇪H")
+        controller.recordShortcut(chord)
+        XCTAssertEqual(requests, [chord])
+        XCTAssertNil(controller.shortcutConflict)
+        controller.recordShortcut(.clipboardHistoryDefault)
+        XCTAssertEqual(controller.shortcutConflict, "Unavailable")
+        XCTAssertEqual(controller.shortcut, chord)
+        XCTAssertEqual(Preferences.historyShortcut(from: defaults), chord)
+        Preferences.setCapsChordIncludesShift(true, to: defaults)
+        XCTAssertEqual(controller.currentShortcut(), chord.aligningCapsChord(includesShift: true))
+    }
+
+    @MainActor
+    func testTapDurationPersistsAndClampsWithoutEnablingCaps() {
+        let caps = CapsLockExpander(defaults: defaults)
+        XCTAssertEqual(caps.tapThreshold, 0.3)
+        for (value, expected) in [(0.10, 0.15), (0.45, 0.45), (1.0, 0.6)] {
+            caps.setTapThreshold(value)
+            XCTAssertEqual(caps.tapThreshold, expected)
+            XCTAssertEqual(Preferences.capsTapThreshold(from: defaults), expected)
+        }
+        XCTAssertFalse(Preferences.capsShortcutsEnabled(from: defaults))
+    }
+
     // MARK: - The test-host guard
 
     /// `PlumaTests` is a unit-test bundle hosted by the app, so `xcodebuild
