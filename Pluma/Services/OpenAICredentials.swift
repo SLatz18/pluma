@@ -290,7 +290,12 @@ final class OpenAICredentials: ObservableObject {
         let arguments = ProcessInfo.processInfo.arguments
         guard let marker = arguments.firstIndex(of: "--pluma-ui-openai-state"),
               arguments.indices.contains(marker + 1)
-        else { return OpenAICredentials() }
+        else {
+            // A hosted window test can open AI settings without launch arguments.
+            // Never let its automatic validation read the installed app's key.
+            if PlumaApp.isRunningTests { return fixture(hasKey: false, state: .missing) }
+            return OpenAICredentials()
+        }
 
         switch arguments[marker + 1] {
         case "ready":

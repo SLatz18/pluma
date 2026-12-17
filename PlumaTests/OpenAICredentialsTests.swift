@@ -4,6 +4,13 @@ import XCTest
 
 @MainActor
 final class OpenAICredentialsTests: XCTestCase {
+    func testHostStartsWithoutAccessToTheInstalledAppsKey() throws {
+        guard PlumaApp.isRunningTests else { throw XCTSkip("Requires a hosted test") }
+        let credentials = OpenAICredentials.forCurrentProcess()
+        XCTAssertFalse(credentials.hasKey)
+        XCTAssertEqual(credentials.state, .missing)
+    }
+
     func testSaveTrimsKeyPublishesReadyAndBumpsRevision() async {
         let store = CredentialMemoryStore()
         let credentials = makeCredentials(store: store, validation: .valid)
