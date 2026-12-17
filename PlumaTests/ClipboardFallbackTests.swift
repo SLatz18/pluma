@@ -336,3 +336,159 @@ final class ClipboardFallbackTests: XCTestCase {
         return pasteboard
     }
 }
+
+@MainActor
+final class RewritePreviewTests: XCTestCase {
+    private let original = "I just wanted to ask if we could meet at two."
+    private let revised = "Can we meet at two?"
+    private let selection = CGRect(x: 80, y: 300, width: 250, height: 20)
+
+    func testOnlyPlainReturnAndEscapeAreConsumed() {
+        XCTAssertEqual(RewritePreviewKey.action(keyCode: 36, flags: [], repeated: false), .replace)
+        XCTAssertEqual(RewritePreviewKey.action(keyCode: 53, flags: [], repeated: false), .keep)
+        for code: Int64 in [36, 53] {
+            for flag: CGEventFlags in [.maskCommand, .maskControl, .maskAlternate, .maskShift, .maskSecondaryFn] {
+                XCTAssertEqual(RewritePreviewKey.action(keyCode: code, flags: flag, repeated: false), .pass)
+            }
+            XCTAssertEqual(RewritePreviewKey.action(keyCode: code, flags: [], repeated: true), .cancelAndPass)
+        }
+        XCTAssertEqual(RewritePreviewKey.action(keyCode: 0, flags: [], repeated: false), .cancelAndPass)
+    }
+
+    func testPositionFlipsNearBottomAndClampsToSecondaryDisplay() {
+        let visible = CGRect(x: -1200, y: -100, width: 1200, height: 800)
+        let size = CGSize(width: 285, height: 113)
+        let below = RewriteFeedbackController.frame(
+            for: size, selection: selection.offsetBy(dx: -1200, dy: 0), visible: visible
+        )
+        XCTAssertEqual(below.minX, -1120)
+        XCTAssertLessThan(below.maxY, selection.minY)
+        let above = RewriteFeedbackController.frame(
+            for: size, selection: CGRect(x: -42, y: -70, width: 20, height: 20), visible: visible
+        )
+        XCTAssertGreaterThan(above.minY, -50)
+        XCTAssertTrue(visible.contains(above))
+    }
+
+    func testPreviewRequiresExplicitConfirmationAndRevalidatesSelection() async {
+        for (replace, current) in [(true, true), (false, true), (true, false)] {
+            let feedback = RewriteFeedbackController()
+            var valid = true
+            let result = await feedback.confirmSelection(
+                original: original, revised: revised, pipeline: "Shorten", selection: selection, pid: nil,
+                isCurrent: { valid },
+                showPanel: { panel in
+                    XCTAssertFalse(panel.canBecomeKey)
+                    XCTAssertFalse(panel.isVisible)
+                    let buttons = panel.contentView?.subviews.compactMap { $0 as? NSButton }
+                    guard let button = buttons?.first(where: { $0.title.hasPrefix(replace ? "Replace" : "Keep") })
+                    else { XCTFail("Missing preview command"); feedback.dismiss(); return }
+                    valid = current
+                    button.performClick(nil)
+                }
+            )
+            XCTAssertEqual(result, replace && current)
+        }
+    }
+
+    func testMovingAwayAutomaticallyDismissesThePreview() async {
+        let feedback = RewriteFeedbackController()
+        var valid = true
+        let result = await feedback.confirmSelection(
+            original: original, revised: revised, pipeline: "Shorten", selection: selection, pid: nil,
+            isCurrent: { valid }, showPanel: { _ in valid = false }
+        )
+        XCTAssertFalse(result)
+    }
+
+    func testCancellingARequestDismissesThePreview() async {
+        let feedback = RewriteFeedbackController()
+        let task = Task { @MainActor in
+            await feedback.confirmSelection(
+                original: original, revised: revised, pipeline: "Shorten", selection: selection, pid: nil,
+                isCurrent: { true },
+                showPanel: { _ in withUnsafeCurrentTask { $0?.cancel() } }
+            )
+        }
+        let result = await task.value
+        XCTAssertFalse(result)
+    }
+
+    func testDismissedPreviewCannotApproveItsReplacement() async {
+        let feedback = RewriteFeedbackController()
+        var oldButton: NSButton?
+        let first = await feedback.confirmSelection(
+            original: original, revised: revised, pipeline: "Shorten", selection: selection, pid: nil,
+            isCurrent: { true },
+            showPanel: { panel in
+                oldButton = panel.contentView?.subviews.compactMap { $0 as? NSButton }
+                    .first(where: { $0.title.hasPrefix("Replace") })
+                feedback.dismiss()
+            }
+        )
+        XCTAssertNotNil(oldButton)
+        XCTAssertFalse(first)
+        let second = await feedback.confirmSelection(
+            original: revised, revised: original, pipeline: "Improve", selection: selection, pid: nil,
+            isCurrent: { true },
+            showPanel: { _ in
+                oldButton?.performClick(nil)
+                feedback.dismiss()
+            }
+        )
+        XCTAssertFalse(second)
+    }
+
+    func testSelectionSuccessShowsAnUndoCommandWithoutStealingFocus() {
+        let feedback = RewriteFeedbackController()
+        feedback.showResult(
+            original: original, revised: revised, pipeline: "Shorten", destination: "Selection updated",
+            pasteHint: false, selection: selection, onUndo: { .restored },
+            showPanel: { panel in
+                guard let view = panel.contentView else { return XCTFail("Missing success card") }
+                XCTAssertFalse(panel.canBecomeKey)
+                XCTAssertTrue(view.subviews.compactMap { $0 as? NSButton }.contains { $0.title == "Undo" })
+            }
+        )
+        feedback.dismiss()
+    }
+
+    func testOriginalPreviewAndLongTextLayout() async throws {
+        let feedback = RewriteFeedbackController()
+        for long in [false, true] {
+            var image: Data?
+            let result = await feedback.confirmSelection(
+                original: original, revised: long ? String(repeating: revised + "\n", count: 24) : revised,
+                pipeline: "Shorten", selection: selection, pid: nil,
+                isCurrent: { true },
+                showPanel: { panel in
+                    defer { feedback.dismiss() }
+                    guard let view = panel.contentView else { return XCTFail("Missing preview") }
+                    view.layoutSubtreeIfNeeded()
+                    XCTAssertEqual(view.bounds.width, long ? 388 : 285)
+                    XCTAssertLessThanOrEqual(view.bounds.height, 283)
+                    let labels = view.subviews.compactMap { $0 as? NSTextField }
+                    let words = labels.first { $0.stringValue.contains(" words") }
+                    XCTAssertEqual(words?.stringValue, long ? "11 → 120 words" : "11 → 5 words")
+                    if let words { XCTAssertGreaterThanOrEqual(words.frame.width, words.intrinsicContentSize.width) }
+                    let scroll = view.subviews.compactMap { $0 as? NSScrollView }.first
+                    XCTAssertEqual(scroll != nil, long)
+                    if let scroll {
+                        XCTAssertGreaterThan(scroll.documentView?.frame.height ?? 0, scroll.frame.height)
+                    }
+                    if let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                        view.cacheDisplay(in: view.bounds, to: rep)
+                        image = rep.representation(using: .png, properties: [:])
+                    }
+                }
+            )
+            XCTAssertFalse(result)
+            let data = try XCTUnwrap(image)
+            XCTAssertGreaterThan(data.count, 1500)
+            let render = XCTAttachment(data: data, uniformTypeIdentifier: "public.png")
+            render.name = long ? "Long rewrite" : "Selection preview"
+            render.lifetime = .keepAlways
+            add(render)
+        }
+    }
+}

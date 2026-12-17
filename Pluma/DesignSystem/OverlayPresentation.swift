@@ -88,12 +88,15 @@ enum StatusPlacement: String, CaseIterable, Sendable {
     /// before.
     case caret
 
-    static let defaultPlacement: StatusPlacement = .notch
+    case bottom
+
+    static let defaultPlacement: StatusPlacement = .bottom
 
     var title: String {
         switch self {
         case .notch: "At the notch"
         case .caret: "Near the caret"
+        case .bottom: "Bottom center"
         }
     }
 }

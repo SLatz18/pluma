@@ -98,6 +98,7 @@ final class DictationController: ObservableObject {
     /// resolves this at each session start, so no re-registration is needed.
     @Published private(set) var microphoneUID: String
     @Published private(set) var microphoneName: String
+    var recordingInputID: String? { engine.inputID }
 
     func setMicrophone(uid: String, name: String) {
         microphoneUID = uid
@@ -188,6 +189,15 @@ final class DictationController: ObservableObject {
             }
         }
 
+        overlay.microphoneLevel = { [weak self] in self?.engine.inputLevel ?? 0 }
+        overlay.onCancelListening = { [weak self] in
+            guard let self, self.activity == .listening else { return }
+            let session = self.sessionID
+            Task { [weak self] in
+                guard let self, self.sessionID == session, self.activity == .listening else { return }
+                await self.cancelFromEscape()
+            }
+        }
         observeEngine()
 
         hotkey.onPress = { [weak self] slot in
@@ -876,15 +886,18 @@ final class DictationController: ObservableObject {
         // into the line while the other sat below it would read as two features
         // that had never met.
         guard
-            Preferences.inlineSuggestions(from: defaults),
-            let caret, ghostEligibility.allows(caret)
+            !liveText.isEmpty, Preferences.inlineSuggestions(from: defaults),
+            let caret, ghostEligibility.allows(caret),
+            SuggestionOverlayController.hasInlineRoom(
+                at: caret, field: savedElement.flatMap { FocusedFieldTracker.frame(of: $0) }
+            )
         else {
             overlay.show(.dictation(transcript: liveText, anchor: hudAnchor()), from: .dictation)
             return
         }
         overlay.show(
             .ghost(
-                text: liveText.isEmpty ? "Listening…" : liveText,
+                text: liveText,
                 caret: caret,
                 style: .dictation,
                 fieldFrame: savedElement.flatMap { FocusedFieldTracker.frame(of: $0) }

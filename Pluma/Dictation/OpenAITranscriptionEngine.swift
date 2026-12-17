@@ -34,6 +34,8 @@ final class OpenAITranscriptionEngine: DictationTranscribing {
     private let session: URLSession
     private var socket: URLSessionWebSocketTask?
     private var capture: AudioCaptureSession?
+    var inputLevel: Float { capture?.inputLevel ?? 0 }
+    var inputID: String? { capture?.inputID }
     private var pumpTask: Task<Data, Never>?
     private var receiveTask: Task<Void, Never>?
 

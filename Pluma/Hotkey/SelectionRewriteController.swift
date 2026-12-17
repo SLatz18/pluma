@@ -154,15 +154,25 @@ final class SelectionRewriteController: ObservableObject {
                 flash(systemImage: "checkmark.circle", message: "Looks good already", tone: .neutral)
                 return
             }
+            overlay.hide(from: .rewrite)
+            let pipeline = chain.map(\.title).joined(separator: " → ")
+            let selection = Self.previewRect(of: element, range: originalRange, fallback: anchor)
+            var pid: pid_t = 0
+            AXUIElementGetPid(element, &pid)
+            let confirmed = await feedback.confirmSelection(
+                original: selectedText, revised: output, pipeline: pipeline, selection: selection, pid: pid,
+                isCurrent: { AXFocus.stillFocused(element) && selectionMatches() }
+            )
+            guard confirmed, !Task.isCancelled, AXFocus.stillFocused(element), selectionMatches() else { return }
             if await AXTextInsertion.insert(output, into: element, selectionMatches: selectionMatches) {
                 DebugLog.log("rewrite inserted OK")
-                overlay.hide(from: .rewrite)
                 feedback.showResult(
                     original: selectedText,
                     revised: output,
-                    pipeline: chain.map(\.title).joined(separator: " → "),
+                    pipeline: pipeline,
                     destination: "Selection updated",
                     pasteHint: false,
+                    selection: selection,
                     onUndo: {
                         guard let originalRange else { return .unavailable }
                         let rewrittenRange = CFRange(
@@ -208,6 +218,20 @@ final class SelectionRewriteController: ObservableObject {
         tone: OverlayTone = .warning
     ) {
         overlay.flashAtMouse(systemImage: systemImage, message: message, tone: tone, from: .rewrite)
+    }
+
+    private static func previewRect(of element: AXUIElement, range: CFRange?, fallback: CGPoint) -> CGRect {
+        var rect = CGRect(origin: fallback, size: .zero)
+        if let range {
+            let bounds = AXCaretProbe(element: element).boundsForRange(range)
+            if let bounds, bounds.height > 0, bounds.minX.isFinite, bounds.maxY.isFinite {
+                rect = bounds
+            } else if let caret = FocusedFieldTracker.caretGeometry(for: element, location: range.location) {
+                rect = caret.rect
+            }
+        }
+        let top = NSScreen.screens.first?.frame.maxY ?? 0
+        return CGRect(x: rect.minX, y: top - rect.maxY, width: rect.width, height: rect.height)
     }
 
     // Just below the start of the selection, so the progress chip never covers

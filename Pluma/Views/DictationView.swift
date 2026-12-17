@@ -11,6 +11,8 @@ struct DictationView: View {
     @State private var isRecordingDraft = false
     @State private var ollamaModels: [String] = []
     @State private var microphones: [MicrophoneSelection.Option] = []
+    @State private var systemInputID: String?
+    @State private var recordingInputID: String?
     @State private var showAdvanced = false
 
     /// The stored model stays selectable even when Ollama no longer lists it,
@@ -61,7 +63,16 @@ struct DictationView: View {
             DSPageFootnote(text: privacyNote)
         }
         .task {
-            microphones = MicrophoneSelection.availableMicrophones()
+            // Discovery and the default input can settle independently after
+            // a disconnect. Only poll while the dictation page is visible.
+            while !Task.isCancelled {
+                microphones = MicrophoneSelection.availableMicrophones()
+                systemInputID = MicrophoneSelection.systemID
+                recordingInputID = controller.recordingInputID
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+        .task {
             ollamaModels = (try? await OllamaEngine().availableModels()) ?? []
             // Seed only an empty selection; this key is shared with the writing
             // engine, so replacing a stored value here would change that too.
@@ -182,13 +193,13 @@ struct DictationView: View {
     private var microphoneSection: some View {
         DSSection(
             "Microphone",
-            detail: "Which input dictation records from. Pin one — like the built-in mic — and connecting headphones won't reroute your voice."
+            detail: "Choose a preferred input. If it disconnects, Pluma uses an available microphone and checks again on the next recording."
         ) {
             VStack(spacing: 0) {
                 DSSettingRow("Input") {
                     Picker("Microphone", selection: microphoneBinding) {
-                        Text("System default").tag(MicrophoneSelection.systemDefaultID)
-                        ForEach(microphoneOptions) { option in
+                        Text(systemInputLabel).tag(MicrophoneSelection.systemDefaultID)
+                        ForEach(microphones) { option in
                             Text(option.name).tag(option.id)
                         }
                     }
@@ -197,37 +208,40 @@ struct DictationView: View {
                     .accessibilityIdentifier("dictation-microphone")
                 }
 
-                if isPinnedMicMissing {
+                if let routeNotice {
                     DSRowDivider()
-                    DSStatusIndicator(
-                        tone: .attention,
-                        text: "\(controller.microphoneName.isEmpty ? "The pinned microphone" : controller.microphoneName) isn't connected — recording from the system default until it returns."
-                    )
+                    DSStatusIndicator(tone: .attention, text: routeNotice)
                 }
             }
             .dsCard()
         }
     }
 
-    /// The stored device stays selectable while unplugged, so the picker never
-    /// renders blank and re-plugging needs no re-selection.
-    private var microphoneOptions: [MicrophoneSelection.Option] {
-        let uid = controller.microphoneUID
-        if uid.isEmpty || microphones.contains(where: { $0.id == uid }) {
-            return microphones
+    private var systemInputLabel: String {
+        guard let name = microphones.first(where: { $0.id == systemInputID })?.name else {
+            return "System default"
         }
-        let storedName = controller.microphoneName.isEmpty ? "Saved microphone" : controller.microphoneName
-        return microphones + [MicrophoneSelection.Option(id: uid, name: "\(storedName) (not connected)")]
+        return "System default (\(name))"
     }
 
-    private var isPinnedMicMissing: Bool {
-        let uid = controller.microphoneUID
-        return !uid.isEmpty && !microphones.contains(where: { $0.id == uid })
+    private var displayedID: String {
+        MicrophoneSelection.selectedID(
+            preferred: controller.microphoneUID, available: microphones, systemID: systemInputID,
+            recordingID: recordingInputID
+        )
+    }
+
+    private var routeNotice: String? {
+        guard !microphones.isEmpty else { return "No microphone available. Connect an input to dictate." }
+        guard displayedID != controller.microphoneUID,
+              let active = microphones.first(where: { $0.id == displayedID }) else { return nil }
+        let preferred = controller.microphoneName.isEmpty ? "the system input" : controller.microphoneName
+        return "Using \(active.name). Pluma will try \(preferred) again on the next recording."
     }
 
     private var microphoneBinding: Binding<String> {
         Binding(
-            get: { controller.microphoneUID },
+            get: { displayedID },
             set: { uid in
                 let name = microphones.first(where: { $0.id == uid })?.name ?? controller.microphoneName
                 controller.setMicrophone(uid: uid, name: name)

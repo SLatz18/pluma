@@ -32,6 +32,8 @@ final class SpeechTranscriptionEngine: DictationTranscribing {
     private var resolvedLocale: Locale?
     private var analyzer: SpeechAnalyzer?
     private var capture: AudioCaptureSession?
+    var inputLevel: Float { capture?.inputLevel ?? 0 }
+    var inputID: String? { capture?.inputID }
     private var resultsTask: Task<Void, Never>?
     private var finalText = ""
     private var isDrained = false

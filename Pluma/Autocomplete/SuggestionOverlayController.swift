@@ -29,6 +29,7 @@ final class OverlayPillRenderer: NSVisualEffectView {
     // The system chip's own proportions: roomy sides, tight top and bottom.
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
+        appearance = NSAppearance(named: .darkAqua)
         material = .popover
         blendingMode = .behindWindow
         state = .active
@@ -352,7 +353,54 @@ final class SuggestionOverlayController {
     // can never kill a presentation that arrived after the hide started.
     private var hideGeneration = 0
 
-    var isVisible: Bool { panel?.isVisible ?? false }
+    private lazy var bar = WritingBar()
+    private(set) var barMode: WritingBar.Mode?
+    var onCompletionAction: ((WritingBar.Action) -> Void)?
+    var onCancelListening: (() -> Void)?
+    var microphoneLevel: (() -> Float)?
+    var isVisible: Bool { panel?.isVisible == true || bar.isVisible }
+
+    // A show and a hide can land in one event-loop turn. The generation
+    // check keeps either window from returning after the offer was cancelled.
+    private func presentBar(_ mode: WritingBar.Mode?, at point: CGPoint?) {
+        barMode = mode
+        let generation = hideGeneration
+        DispatchQueue.main.async { [weak self] in
+            guard let self, hideGeneration == generation else { return }
+            guard let mode, let point else { bar.hide(); return }
+            bar.level = microphoneLevel
+            bar.show(mode, at: point) { [weak self] action in
+                guard let self, self.barMode == mode, self.hideGeneration == generation else { return }
+                switch mode {
+                case .listening: self.onCancelListening?()
+                case .completion, .thinking: self.onCompletionAction?(action)
+                case .notice: break
+                }
+            }
+        }
+    }
+
+    private func retireTextWindow() {
+        pendingContent = nil
+        pendingPlacement = nil
+        hideGeneration += 1
+        let generation = hideGeneration
+        DispatchQueue.main.async { [weak self] in
+            guard let self, hideGeneration == generation else { return }
+            panel?.orderOut(nil)
+        }
+    }
+
+    func showThinking(at anchor: CGPoint) {
+        guard currentOwner == nil else { return }
+        currentOwner = .autocomplete
+        retireTextWindow()
+        presentBar(.thinking, at: anchor)
+    }
+
+    func hideThinking() {
+        if currentOwner == .autocomplete, barMode == .thinking { hide() }
+    }
 
     // Who the pill currently belongs to, so the arbitration between an ambient
     // suggestion and a held-key recording can be tested without a screen.
@@ -379,7 +427,12 @@ final class SuggestionOverlayController {
         return CGPoint(x: mouse.x + 8, y: primaryHeight - mouse.y + 12)
     }
 
-    func show(_ presentation: OverlayPresentation, from owner: Owner) {
+    static func hasInlineRoom(at caret: CaretGeometry, field: CGRect?) -> Bool {
+        let edge = screenMaxX(forCaretRect: caret.rect)
+        return min(field?.maxX ?? edge, edge) - caret.rect.maxX >= 60 + GhostTextGeometry.trailingGap
+    }
+
+    func show(_ presentation: OverlayPresentation, from owner: Owner, withShortcuts: Bool = false) {
         // Autocomplete is the only ambient speaker here — it offers things
         // nobody asked for. Dictation, selection rewrite, reader, and the
         // developer trace all run because the writer is holding a key or pressed
@@ -403,8 +456,14 @@ final class SuggestionOverlayController {
             && panel?.contentView === pill
         animatesNextFrameChange = false
 
+        var mode: WritingBar.Mode?
+        var barAnchor = presentation.anchor
+        defer { presentBar(mode, at: barAnchor) }
         switch presentation.content {
         case let .ghost(text, caret, style, fieldFrame):
+            if owner == .autocomplete { mode = .completion }
+            if owner == .dictation { mode = .listening }
+            barAnchor = CGPoint(x: caret.rect.maxX, y: caret.rect.midY)
             lastPillTopLeftAnchor = nil
             let font = Self.ghostFont(for: caret)
             let budget = GhostTextGeometry.widthBudget(
@@ -424,6 +483,7 @@ final class SuggestionOverlayController {
 
         case let .suggestion(text):
             guard let anchor = presentation.anchor else { return }
+            if withShortcuts && owner == .autocomplete { mode = .completion }
             pill.showSuggestion(text)
             animatesNextFrameChange = isPillHandover
             present(
@@ -433,6 +493,10 @@ final class SuggestionOverlayController {
 
         case let .dictation(transcript):
             guard let anchor = presentation.anchor else { return }
+            if owner == .dictation {
+                mode = .listening
+                if transcript.isEmpty { retireTextWindow(); return }
+            }
             pill.showDictation(transcript: transcript)
             animatesNextFrameChange = isPillHandover
             present(
@@ -442,6 +506,12 @@ final class SuggestionOverlayController {
 
         case let .status(systemImage, message, tone, pulses):
             guard let anchor = presentation.anchor else { return }
+            if statusPlacement() == .bottom {
+                mode = .notice(symbol: systemImage, message: message, tone: tone)
+                lastPillTopLeftAnchor = nil
+                retireTextWindow()
+                return
+            }
             // Status is the app talking about itself, so it may leave the
             // caret for the notch. The anchor still picks the display: a
             // notice about a field on the external monitor hangs from that
@@ -547,8 +617,10 @@ final class SuggestionOverlayController {
             .status(systemImage: systemImage, message: message, tone: tone, anchor: point),
             from: owner
         )
+        let generation = hideGeneration
         Task { [weak self] in
             try? await Task.sleep(for: DS.Motion.flash)
+            guard self?.hideGeneration == generation else { return }
             self?.hide(from: owner)
         }
     }
@@ -761,9 +833,12 @@ final class SuggestionOverlayController {
 
     func hide() {
         currentOwner = nil
+        pendingContent = nil
+        pendingPlacement = nil
         lastPillTopLeftAnchor = nil
         hideGeneration += 1
         let generation = hideGeneration
+        presentBar(nil, at: nil)
         DispatchQueue.main.async { [weak self] in
             guard let self, self.hideGeneration == generation, let panel, panel.isVisible else { return }
             guard !reduceMotion else {

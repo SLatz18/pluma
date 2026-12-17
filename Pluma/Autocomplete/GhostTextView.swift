@@ -52,13 +52,10 @@ final class GhostTextView: NSView {
     private let textLayout = NSLayoutManager()
     private let container = NSTextContainer()
 
-    private var hint = NSAttributedString()
     private var font: NSFont = .systemFont(ofSize: 13)
     private var style: GhostStyle = .suggestion
 
-    // Between the text and the ⇥ hint, or between the recording dot and the
-    // transcript. Never before the text in the suggestion look: that space is the
-    // sentence's to give.
+    // Space between the recording dot and the transcript.
     private static let companionGap: CGFloat = 5
 
     override init(frame frameRect: NSRect) {
@@ -127,17 +124,6 @@ final class GhostTextView: NSView {
             RecordingPulse.stop(on: dot)
             dot.isHidden = true
             paragraph.lineBreakMode = .byTruncatingTail
-            hint = NSAttributedString(
-                string: "⇥",
-                attributes: [
-                    .font: NSFont.systemFont(ofSize: max(9, font.pointSize - 2), weight: .medium),
-                    // Autocomplete's tint, faded almost to the quaternary
-                    // weight it replaced: still a whisper, but the same
-                    // indigo whisper the feature uses everywhere else.
-                    .foregroundColor: DS.FeatureColor.autocomplete.nsColor
-                        .withAlphaComponent(0.45)
-                ]
-            )
         case .dictation:
             dot.isHidden = false
             dot.image = NSImage(
@@ -147,7 +133,6 @@ final class GhostTextView: NSView {
             // Volatile results are revised as more audio arrives, so keep the
             // tail — the newest words — visible rather than the beginning.
             paragraph.lineBreakMode = .byTruncatingHead
-            hint = NSAttributedString()
         }
 
         container.size = NSSize(width: textBudget, height: .greatestFiniteMagnitude)
@@ -176,12 +161,12 @@ final class GhostTextView: NSView {
 
     private var companionWidth: CGFloat {
         switch style {
-        case .suggestion: hint.size().width + Self.companionGap
+        case .suggestion: 0
         case .dictation: dotSide + Self.companionGap
         }
     }
 
-    // The budget covers the whole view, so the dot or the hint comes out of it
+    // The budget covers the whole view, so the recording dot comes out of it
     // before the text gets its share.
     private var textBudget: CGFloat {
         max(40, maxWidth - companionWidth)
@@ -218,21 +203,5 @@ final class GhostTextView: NSView {
         // The line fragment's own origin is already accounted for by drawGlyphs,
         // so the text lands with its first glyph at exactly this point.
         textLayout.drawGlyphs(forGlyphRange: range, at: NSPoint(x: textInsetFromLeading, y: 0))
-
-        guard style == .suggestion, hint.length > 0 else { return }
-        let hintSize = hint.size()
-        let hintFont = hint.attribute(.font, at: 0, effectiveRange: nil) as? NSFont
-        // Sits on the text's baseline rather than centred, so it reads as part of
-        // the same line.
-        let hintTop = baselineOffsetFromTop - (hintFont?.ascender ?? hintSize.height)
-        hint.draw(
-            with: NSRect(
-                x: bounds.width - hintSize.width,
-                y: hintTop,
-                width: hintSize.width,
-                height: hintSize.height
-            ),
-            options: [.usesLineFragmentOrigin]
-        )
     }
 }

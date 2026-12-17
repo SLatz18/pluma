@@ -294,7 +294,7 @@ enum Preferences {
     // caret only needs to know roughly where the caret is, which every app
     // manages, so that is what ships.
     static func inlineSuggestions(from defaults: UserDefaults = .standard) -> Bool {
-        defaults.bool(forKey: inlineSuggestionsKey)
+        defaults.object(forKey: inlineSuggestionsKey) as? Bool ?? true
     }
 
     static func setInlineSuggestions(_ inline: Bool, to defaults: UserDefaults = .standard) {
@@ -597,8 +597,7 @@ enum Preferences {
         defaults.set(clampedReaderRate(rate), forKey: readerRateKey)
     }
 
-    /// Status notices default to the notch: it is the one place on a Mac laptop
-    /// that is never covered by a window, and the caret is left to the words.
+    /// A saved preference wins over the bottom-center default.
     static func statusPlacement(from defaults: UserDefaults = .standard) -> StatusPlacement {
         guard
             let rawValue = defaults.string(forKey: statusPlacementKey),

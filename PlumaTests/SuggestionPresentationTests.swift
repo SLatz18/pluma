@@ -21,9 +21,8 @@ final class SuggestionPresentationTests: XCTestCase {
         super.tearDown()
     }
 
-    // A fresh install gets the chip, because it is the one that works everywhere.
-    func testChipIsTheDefault() {
-        XCTAssertFalse(Preferences.inlineSuggestions(from: defaults))
+    func testInlineWithShortcutsIsTheDefault() {
+        XCTAssertTrue(Preferences.inlineSuggestions(from: defaults))
     }
 
     func testInlineCanBeTurnedOnAndOff() {
@@ -272,8 +271,8 @@ final class NotchPlacementTests: XCTestCase {
         super.tearDown()
     }
 
-    func testStatusNoticesDefaultToTheNotch() {
-        XCTAssertEqual(Preferences.statusPlacement(from: defaults), .notch)
+    func testStatusNoticesDefaultToBottomCenter() {
+        XCTAssertEqual(Preferences.statusPlacement(from: defaults), .bottom)
     }
 
     func testStatusPlacementRoundTrips() {

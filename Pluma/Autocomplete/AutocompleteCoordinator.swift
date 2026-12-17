@@ -164,6 +164,14 @@ final class AutocompleteCoordinator: ObservableObject {
         overlay.onAutocompleteInterrupted = { [weak self] in
             self?.invalidateField()
         }
+        overlay.onCompletionAction = { [weak self] action in
+            guard let self, self.overlay.owner == .autocomplete else { return }
+            switch action {
+            case .word: enqueueAccept(wholeSuggestion: false)
+            case .all: enqueueAccept(wholeSuggestion: true)
+            case .dismiss: dismissOffer()
+            }
+        }
         tracker.onSnapshot = { [weak self] snapshot in
             Task { @MainActor [weak self] in
                 self?.handleSnapshot(snapshot)
@@ -244,6 +252,7 @@ final class AutocompleteCoordinator: ObservableObject {
     }
 
     private func cancelCompletion() {
+        overlay.hideThinking()
         debounceTask?.cancel()
         completionInFlight = false
     }
@@ -313,6 +322,7 @@ final class AutocompleteCoordinator: ObservableObject {
         }
 
         guard prefix != lastSnapshotPrefix else { return }
+        overlay.hideThinking()
         lastSnapshotPrefix = prefix
         DebugLog.log("snapshot len=\(prefix.count) caret=\(snapshot.caretLocation)", at: .verbose)
 
@@ -554,6 +564,18 @@ final class AutocompleteCoordinator: ObservableObject {
         let sequence = requestSequence
 
         guard canOffer else { return }
+        // Quick answers should appear directly. Only show progress if the
+        // writer is still waiting on this exact prefix after a short delay.
+        let progress = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled, let self, self.requestSequence == sequence,
+                  self.lastSnapshotPrefix == prefix, let caret else { return }
+            self.overlay.showThinking(at: CGPoint(x: caret.rect.maxX, y: caret.rect.midY))
+        }
+        defer {
+            progress.cancel()
+            if requestSequence == sequence { overlay.hideThinking() }
+        }
         let context = String(prefix.suffix(2_000))
         let provider = Preferences.provider(from: defaults)
         let ollamaModel = Preferences.ollamaModel(from: defaults)
@@ -821,7 +843,10 @@ final class AutocompleteCoordinator: ObservableObject {
         ) + suggestion.remaining
 
         let caret = knownCaret ?? currentCaret(for: element)
-        if inlineSuggestions, let caret, ghostEligibility.allows(caret) {
+        if inlineSuggestions, let caret, ghostEligibility.allows(caret),
+           SuggestionOverlayController.hasInlineRoom(
+               at: caret, field: FocusedFieldTracker.frame(of: element)
+           ) {
             overlay.show(
                 .ghost(
                     text: display,
@@ -859,7 +884,7 @@ final class AutocompleteCoordinator: ObservableObject {
         // still inserts only the part that is missing.
         overlay.show(
             .suggestion(text: chipText(for: suggestion), anchor: anchor),
-            from: .autocomplete
+            from: .autocomplete, withShortcuts: inlineSuggestions
         )
     }
 
@@ -1024,6 +1049,13 @@ final class AutocompleteCoordinator: ObservableObject {
         guard directiveChain.indices.contains(target) else { return }
         directiveChain.swapAt(index, target)
         Preferences.saveCompletionChain(directiveChain, to: defaults)
+        dismissSuggestion()
+    }
+
+    private func dismissOffer() {
+        requestSequence += 1
+        cancelCompletion()
+        acceptChain?.cancel()
         dismissSuggestion()
     }
 
@@ -1267,13 +1299,17 @@ final class AutocompleteCoordinator: ObservableObject {
         guard isEnabled else { return false }
         noteKeystroke { [weak tracker] in tracker?.reResolveFocus() }
 
-        guard overlay.owner == .autocomplete, activeSuggestion != nil || activeCorrection != nil else {
-            return false
+        guard overlay.owner == .autocomplete else { return false }
+        if overlay.barMode == .thinking {
+            guard keyCode == Self.escapeKeyCode, !isShiftPressed, !hasOtherModifiers else { return false }
+            dismissOffer()
+            return true
         }
+        guard activeSuggestion != nil || activeCorrection != nil else { return false }
 
         switch Self.offerAction(keyCode: keyCode, isShiftPressed: isShiftPressed,
                                 hasOtherModifiers: hasOtherModifiers) {
-        case .dismiss: dismissSuggestion()
+        case .dismiss: dismissOffer()
         case .acceptWord: enqueueAccept(wholeSuggestion: false)
         case .acceptAll: enqueueAccept(wholeSuggestion: true)
         case nil: return false

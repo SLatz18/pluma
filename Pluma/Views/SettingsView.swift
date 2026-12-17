@@ -228,7 +228,7 @@ struct SettingsPageView: View {
 
                     DSSettingRow(
                         "Status notices",
-                        detail: "Progress and notices (“Rewriting…”, “Listening”, permission requests) appear as a glass capsule under the notch, or near the caret. Suggestions and live dictation always stay at the caret."
+                        detail: "Choose where progress and notices appear. The listening meter and inline shortcuts stay at the bottom of the active display."
                     ) {
                         Picker("Status notices", selection: statusPlacementBinding) {
                             ForEach(StatusPlacement.allCases, id: \.self) { placement in
@@ -236,8 +236,8 @@ struct SettingsPageView: View {
                             }
                         }
                         .labelsHidden()
-                        .pickerStyle(.segmented)
-                        .frame(width: 240)
+                        .pickerStyle(.menu)
+                        .frame(width: 156)
                     }
 
                     DSRowDivider()

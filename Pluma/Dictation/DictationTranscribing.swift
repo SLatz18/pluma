@@ -14,6 +14,8 @@ enum TranscriptionAvailability: Equatable {
 // mechanism — Apple's contextual strings, or OpenAI's keywords.
 @MainActor
 protocol DictationTranscribing: AnyObject {
+    var inputLevel: Float { get }
+    var inputID: String? { get }
     var availability: TranscriptionAvailability { get }
     var onAvailabilityChange: ((TranscriptionAvailability) -> Void)? { get set }
     var onVolatileText: ((String) -> Void)? { get set }
@@ -22,4 +24,9 @@ protocol DictationTranscribing: AnyObject {
     func start(contextStrings: @Sendable () async -> [String]) async throws
     func finish() async throws -> String
     func cancel() async
+}
+
+extension DictationTranscribing {
+    var inputLevel: Float { 0 }
+    var inputID: String? { nil }
 }

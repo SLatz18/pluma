@@ -36,8 +36,8 @@ and a deliberate AppKit overlay — under Swift 6 strict concurrency.
 | | |
 |---|---|
 | **Rewrite** | Stack recipes (Improve, Shorten, Fix Grammar, Professional) into a pipeline. Run it from a global hotkey, the in-app playground, or the clipboard fallback (copy, press ⇪R, paste) for apps where selection fails, like Google Docs. |
-| **Autocomplete** | Debounced ghost text at the caret in other apps. Tab = next word, Shift-Tab = all, Escape dismisses. |
-| **Dictation** | Push-to-talk at the caret. On-device speech by default; optional cleanup; optional OpenAI transcription. Hold ⇪D and speak an intent to draft a reply from the visible conversation. |
+| **Autocomplete** | Gray suggestions appear inline with a dark shortcut bar at the bottom of the active display. Tab accepts one word, Shift-Tab accepts all, and Escape dismisses. Editors with limited caret information use a suggestion chip. |
+| **Dictation** | Push to talk with a live meter and timer. If your microphone disconnects, Pluma uses an available input and checks for your preferred mic on the next recording. On-device speech is the default. Cleanup and OpenAI transcription are optional. Hold ⇪D and speak an intent to draft a reply from the visible conversation. |
 | **Reader** | Speak the selection verbatim, or summarize it with the configured writing model first. Apple on-device voices (with Premium setup help) by default; optional cloud TTS (OpenAI, or any OpenAI-compatible endpoint you configure). Press again to stop. |
 | **Screen context** | Opt-in OCR of the frontmost window so names on screen bias dictation and completions. Nothing stored. |
 | **Style memory** | Opt-in local phrases from accepted suggestions (capped). Clear anytime. |
@@ -161,7 +161,7 @@ should use Developer ID + hardened runtime + notarization. See
 
 1. Build and open pluma; grant Accessibility when asked.
 2. Pick a recipe pipeline on the Rewrite page; try it in the playground.
-3. Select text in another app → **Caps Lock E** (or your shortcut).
+3. Select text in another app and press **Caps Lock E** (or your shortcut). Review the preview, then choose **Replace** or **Keep original**. Return applies the rewrite when the preview shows ↵. Undo is available after replacing.
 4. Enable Autocomplete / Dictation / Reader from their sidebar pages as needed.
 
 **Edit with pluma** remains available as a macOS Service (right-click →

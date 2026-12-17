@@ -57,6 +57,20 @@ final class PreferencesTests: XCTestCase {
         XCTAssertEqual(Preferences.dictationMicName(from: defaults), "")
     }
 
+    func testMicrophonePickerFollowsAReplacementAndRestoresThePreference() {
+        let headset = MicrophoneSelection.Option(id: "headset", name: "Headset")
+        let builtIn = MicrophoneSelection.Option(id: "builtIn", name: "Built-in mic")
+        func selected(_ available: [MicrophoneSelection.Option], system: String? = "builtIn") -> String {
+            MicrophoneSelection.selectedID(preferred: headset.id, available: available, systemID: system)
+        }
+        XCTAssertEqual(selected([headset, builtIn]), headset.id)
+        XCTAssertEqual(selected([builtIn]), builtIn.id)
+        XCTAssertEqual(selected([builtIn], system: headset.id), builtIn.id)
+        XCTAssertEqual(selected([builtIn], system: nil), builtIn.id)
+        XCTAssertEqual(selected([], system: nil), MicrophoneSelection.systemDefaultID)
+        XCTAssertEqual(selected([builtIn, headset]), headset.id)
+    }
+
     func testMissingPinnedMicFallsBackToSystemDefault() {
         Preferences.setDictationMic(uid: "no-such-device-uid", name: "Ghost Mic", to: defaults)
         XCTAssertFalse(MicrophoneSelection.isPinnedMicrophoneAvailable(from: defaults))

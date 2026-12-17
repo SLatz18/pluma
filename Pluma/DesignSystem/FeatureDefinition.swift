@@ -31,7 +31,7 @@ struct FeatureDefinition: Identifiable, Hashable, Sendable {
         tint: .rewrite,
         trigger: "Select text and press the shortcut",
         action: "Run your recipe pipeline",
-        result: "Replace the selection, or test it here",
+        result: "Review the rewrite before replacing the selection",
         enabledStatus: "Ready to rewrite selected text",
         disabledStatus: "Choose at least one recipe"
     )
