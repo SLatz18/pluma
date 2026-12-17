@@ -404,9 +404,9 @@ final class CapsLockExpanderTests: XCTestCase {
     }
 
     /// The table this Mac actually reached: ~145 devices × ~1,740 duplicated
-    /// entries (31 MB). The parse used to run for minutes and hold gigabytes on
-    /// the main thread; it must now be a single linear pass whose result is
-    /// bounded by the number of *distinct* mappings.
+    /// entries (31 MB). The old parser took ~2 s and 1–3 GB per call on it, on
+    /// the main thread, several times per poll. It must now be a single linear
+    /// pass whose result is bounded by the number of *distinct* mappings.
     func testHugeBloatedDumpParsesQuicklyIntoFewEntries() {
         var oneDevice = "100000a23   UserKeyMapping   (\n"
         for copy in 0..<145 {
@@ -426,6 +426,6 @@ final class CapsLockExpanderTests: XCTestCase {
         XCTAssertEqual(table.entries.count, 12)
         XCTAssertEqual(table.rawCount, 145 * 145 * 12)
         XCTAssertTrue(table.isBloated)
-        XCTAssertLessThan(elapsed, 5, "parse must be linear, not minutes")
+        XCTAssertLessThan(elapsed, 5, "a 31 MB dump should parse in well under a second, not seconds")
     }
 }

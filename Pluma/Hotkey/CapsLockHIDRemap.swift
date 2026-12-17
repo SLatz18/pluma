@@ -99,8 +99,11 @@ enum CapsLockHIDRemap {
     /// - It is **one table per HID service** (153 on a Mac with many devices),
     ///   not one table. Each service normally holds the same list, so a plain
     ///   concatenation is the list × the device count. Writing that back to
-    ///   every device (which `--set` does) multiplied the table by ~145 per
-    ///   write: 220 KB became 31 MB and the parse ate 13 GB.
+    ///   every device (which `--set` does) multiplied the table by ~145 on the
+    ///   first write: 220 KB became 31 MB. (The next write would exceed the
+    ///   1 MB `ARG_MAX` for `hidutil --set` and fail, which is all that stops
+    ///   it compounding.) The old parser then needed 1–3 GB and ~2 s per call
+    ///   on that 31 MB table, run on the main thread several times per poll.
     /// - It **does not guarantee key order** — real output lists `Dst` before
     ///   `Src`. Reading the pair positionally once made every poll believe the
     ///   mapping was absent and re-apply it.
