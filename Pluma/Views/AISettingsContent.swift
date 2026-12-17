@@ -1,5 +1,91 @@
 import SwiftUI
 
+/// Advanced AI settings and the three tool pages share one writing provider.
+private struct WritingEnginePicker: View {
+    let title: String
+    @EnvironmentObject private var model: RewriteViewModel
+
+    var body: some View {
+        Picker(title, selection: Binding(
+            get: { model.provider },
+            set: { model.selectProvider($0) }
+        )) {
+            ForEach(RewriteProviderChoice.allCases) { provider in
+                Label(provider.title, systemImage: provider.symbolName)
+                    .tag(provider)
+            }
+        }
+        .labelsHidden()
+        .frame(width: DS.Control.providerWidth)
+    }
+}
+
+struct CompactWritingEngine: View {
+    let page: MainPage
+
+    private var title: String { page == .reader ? "Summary engine" : "Writing engine" }
+
+    private var sharedWith: String {
+        switch page {
+        case .rewrite: "Also used for Autocomplete and Reader summaries."
+        case .autocomplete: "Also used for Rewrite and Reader summaries."
+        default: "Also used for Rewrite and Autocomplete."
+        }
+    }
+
+    private var returnFocus: NavigationFocus? {
+        switch page {
+        case .rewrite: .rewriteModel
+        case .reader: .readerListening
+        default: nil
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: DS.Spacing.medium) {
+            Image(systemName: "sparkles")
+                .foregroundStyle(DS.Compact.accent)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: DS.Spacing.xSmall) {
+                Text(title).font(.body.weight(.medium))
+                Text(sharedWith).font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+            WritingEnginePicker(title: title)
+                .accessibilityHint(sharedWith)
+                .accessibilityIdentifier("compact-\(page.rawValue)-writing-engine")
+            CompactModelSettingsLink(page: page, focus: .aiWriting, returnFocus: returnFocus)
+        }
+    }
+}
+
+struct CompactModelSettingsLink: View {
+    let page: MainPage
+    let focus: NavigationFocus
+    let returnFocus: NavigationFocus?
+
+    var body: some View {
+        Button {
+            MainNavigation.shared.navigate(
+                to: .ai,
+                focus: focus,
+                returningTo: page,
+                returnFocus: returnFocus
+            )
+        } label: {
+            Image(systemName: "slider.horizontal.3")
+                .frame(width: 24, height: 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(DS.Compact.accent)
+        .help("Manage AI settings and models")
+        .accessibilityLabel("Manage AI settings and models")
+        .accessibilityIdentifier("compact-\(page.rawValue)-model-settings")
+    }
+}
+
 /// The editable control center for choices that determine which AI service a
 /// feature calls. Every picker binds to the owning feature controller; this
 /// view does not mirror selections into local state.
@@ -169,15 +255,8 @@ struct AISettingsContent: View {
         ) {
             VStack(spacing: 0) {
                 DSSettingRow("Engine") {
-                    Picker("Writing engine", selection: writingProviderBinding) {
-                        ForEach(RewriteProviderChoice.allCases) { provider in
-                            Label(provider.title, systemImage: provider.symbolName)
-                                .tag(provider)
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(width: DS.Control.providerWidth)
-                    .accessibilityIdentifier("ai-writing-engine")
+                    WritingEnginePicker(title: "Writing engine")
+                        .accessibilityIdentifier("ai-writing-engine")
                 }
 
                 if model.provider == .ollama {
@@ -408,10 +487,6 @@ struct AISettingsContent: View {
         .id(NavigationFocus.aiReader.scrollTarget)
     }
 
-
-    private var writingProviderBinding: Binding<RewriteProviderChoice> {
-        Binding(get: { model.provider }, set: { model.selectProvider($0) })
-    }
 
     private var writingOllamaModelBinding: Binding<String> {
         Binding(get: { model.ollamaModel }, set: { model.setOllamaModel($0) })

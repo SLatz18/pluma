@@ -26,6 +26,8 @@ struct HomeView: View {
                 CompactTitle(page: .rewrite, shortcut: selectionRewrite.shortcut.display)
                 recipeChoices
                 PlaygroundView()
+                CompactWritingEngine(page: .rewrite)
+                    .id(NavigationFocus.rewriteModel.scrollTarget)
                 CompactOptions("Shortcuts and clipboard") {
                     AnywhereCard()
                     ClipboardFallbackSection()
@@ -57,20 +59,20 @@ struct HomeView: View {
                 }
 
                 ClipboardFallbackSection()
-            }
 
-            DSSharedSettingLink(
-                title: "Writing model",
-                value: "\(model.provider.title) · \(model.status.title)",
-                systemImage: "brain",
-                destination: .ai,
-                focus: .aiWriting,
-                returnToCurrentPage: true,
-                returnFocus: .rewriteModel
-            )
-            .dsCard()
-            .id(NavigationFocus.rewriteModel.scrollTarget)
-            .accessibilityIdentifier(NavigationFocus.rewriteModel.scrollTarget)
+                DSSharedSettingLink(
+                    title: "Writing model",
+                    value: "\(model.provider.title) · \(model.status.title)",
+                    systemImage: "brain",
+                    destination: .ai,
+                    focus: .aiWriting,
+                    returnToCurrentPage: true,
+                    returnFocus: .rewriteModel
+                )
+                .dsCard()
+                .id(NavigationFocus.rewriteModel.scrollTarget)
+                .accessibilityIdentifier(NavigationFocus.rewriteModel.scrollTarget)
+            }
         }
         .task {
             await model.refreshStatus()

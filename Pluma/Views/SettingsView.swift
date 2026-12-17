@@ -53,6 +53,18 @@ enum SettingsDestination: String, CaseIterable, Identifiable {
 struct SettingsPageView: View {
     let destination: SettingsDestination
 
+    private enum CompactGroup: String { case keyboard, privacy, developer }
+
+    @Environment(\.compactWindow) private var compact
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject private var permissions = PermissionCenter.shared
+    @State private var expandedGroup: CompactGroup?
+
+    init(destination: SettingsDestination) {
+        self.destination = destination
+        _expandedGroup = State(initialValue: destination == .privacy ? .privacy : .keyboard)
+    }
+
     @EnvironmentObject private var model: RewriteViewModel
     @EnvironmentObject private var autocomplete: AutocompleteCoordinator
     @EnvironmentObject private var dictation: DictationController
@@ -82,23 +94,11 @@ struct SettingsPageView: View {
     }
 
     var body: some View {
-        DSPage(
-            title: destination.title,
-            subtitle: destination.subtitle,
-            scrollTarget: pageScrollTarget,
-            pageIdentifier: "settings-\(destination.rawValue)",
-            showsCompactTitle: true
-        ) {
-            switch destination {
-            case .general:
-                generalContent
-            case .ai:
-                DSContextualBackLink(page: .ai)
-                AISettingsContent()
-            case .writing:
-                writingContent
-            case .privacy:
-                privacyContent
+        Group {
+            if compact && (destination == .general || destination == .privacy) {
+                compactSettings
+            } else {
+                destinationPage
             }
         }
         .task {
@@ -144,6 +144,28 @@ struct SettingsPageView: View {
         }
     }
 
+    private var destinationPage: some View {
+        DSPage(
+            title: compact && destination == .writing ? "Style profile" : destination.title,
+            subtitle: destination.subtitle,
+            scrollTarget: pageScrollTarget,
+            pageIdentifier: "settings-\(destination.rawValue)",
+            showsCompactTitle: true
+        ) {
+            switch destination {
+            case .general:
+                generalContent
+            case .ai:
+                if !compact { DSContextualBackLink(page: .ai) }
+                AISettingsContent()
+            case .writing:
+                writingContent
+            case .privacy:
+                privacyContent
+            }
+        }
+    }
+
     private var pageScrollTarget: String? {
         guard navigation.focus?.page == destination.mainPage else { return nil }
         return navigation.focus?.scrollTarget
@@ -155,6 +177,277 @@ struct SettingsPageView: View {
         case .spellMemory: "Clear remembered spelling corrections?"
         case .profile: "Clear the style profile?"
         case nil: "Clear local data?"
+        }
+    }
+
+    // MARK: - Compact Settings
+
+    private var compactSettings: some View {
+        VStack(spacing: DS.Spacing.medium) {
+            CompactSettingsHeader(title: "Settings", identifier: "settings-\(destination.rawValue)")
+                .padding(.horizontal, 25)
+
+            ScrollView {
+                VStack(spacing: 9) {
+                    appControls
+                    compactSection(.keyboard, "Keyboard", icon: "keyboard", tint: DS.Compact.accent,
+                                   status: keyboardSummary) {
+                        keyboardControls
+                    }
+                    compactSection(.privacy, "Privacy & permissions", icon: "checkmark.shield",
+                                   tint: DS.Feature.shortcut.color, status: permissionSummary) {
+                        permissionControls
+                    }
+                    compactSection(.developer, "Developer", icon: "chevron.left.forwardslash.chevron.right",
+                                   tint: .cyan, status: developer.isUnlocked ? "On" : "Off") {
+                        developerControls
+                    }
+                }
+                .padding(.horizontal, 25)
+                .padding(.bottom, DS.Spacing.large)
+            }
+        }
+        .padding(.top, DS.Spacing.large)
+        .onChange(of: destination) { _, target in
+            expandedGroup = target == .privacy ? .privacy : .keyboard
+        }
+    }
+
+    private var appControls: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: DS.Spacing.large) {
+                Text("Launch at login")
+                Spacer()
+                Toggle("Launch at login", isOn: launchAtLoginBinding)
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+                    .accessibilityIdentifier("compact-launch-at-login")
+                Divider().frame(height: 27)
+                Text("Status notices")
+                Spacer()
+                Picker("Status notices", selection: statusPlacementBinding) {
+                    ForEach(StatusPlacement.allCases, id: \.self) { placement in
+                        Text(placement.title).tag(placement)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .frame(width: 130)
+                .help("Where progress and status messages appear")
+                .accessibilityIdentifier("compact-status-notices")
+            }
+            .font(.body.weight(.medium))
+            .frame(minHeight: 51)
+            if let launchAtLoginError {
+                DSNoticeRow(systemImage: "exclamationmark.triangle", tint: .red, text: launchAtLoginError)
+                    .padding(.bottom, DS.Spacing.medium)
+            }
+        }
+        .padding(.horizontal, DS.Spacing.large)
+        .compactSurface()
+    }
+
+    private func compactSection<Content: View>(
+        _ group: CompactGroup, _ title: String, icon: String, tint: Color, status: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        let expanded = expandedGroup == group
+        return VStack(spacing: 0) {
+            Button {
+                withAnimation(DS.Motion.reveal(reduceMotion: reduceMotion)) {
+                    expandedGroup = expanded ? nil : group
+                }
+            } label: {
+                HStack(spacing: DS.Spacing.medium) {
+                    DSIconTile(systemImage: icon, tint: tint, size: 30, symbolSize: 15)
+                    Text(title).font(.headline)
+                    Spacer()
+                    if group == .privacy && allGranted {
+                        Label(status, systemImage: "checkmark.circle").foregroundStyle(tint)
+                    } else {
+                        Text(status).foregroundStyle(.secondary)
+                    }
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .font(.callout)
+                .frame(minHeight: 47)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(title)
+            .accessibilityValue("\(status), \(expanded ? "expanded" : "collapsed")")
+            .accessibilityIdentifier("compact-section-\(group.rawValue)")
+            if expanded {
+                VStack(spacing: 0) {
+                    Divider()
+                    content()
+                }
+                .padding(.leading, 30 + DS.Spacing.medium)
+            }
+        }
+        .padding(.horizontal, DS.Spacing.large)
+        .compactSurface(fill: .white.opacity(expanded ? 0.04 : 0.024))
+    }
+
+    private var keyboardSummary: String {
+        switch capsLock.status {
+        case .active: "Shortcuts on"
+        case .pausedHyperkeyRunning: "Shortcuts paused"
+        case .needsPermission: "Needs attention"
+        case .off: capsShortcutsBinding.wrappedValue ? "Inactive" : "Shortcuts off"
+        }
+    }
+
+    private func compactSwitch(
+        _ title: String, detail: String, isOn: Binding<Bool>, identifier: String
+    ) -> some View {
+        DSSettingRow(title, detail: detail) {
+            Toggle(title, isOn: isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .accessibilityIdentifier(identifier)
+        }
+        .frame(minHeight: 48)
+    }
+
+    private var keyboardControls: some View {
+        let enabled = capsShortcutsBinding.wrappedValue
+        return VStack(spacing: 0) {
+            DSSettingRow("Caps Lock shortcuts", detail: "Hold Caps Lock with a shortcut key.") {
+                if enabled || capsLock.remapPresentCache {
+                    Button("Restore Caps Lock") { capsLock.restoreCapsLock() }
+                        .font(.callout)
+                        .buttonStyle(.link)
+                        .help("Disable Caps shortcuts and restore the normal Caps Lock key")
+                        .accessibilityIdentifier("compact-caps-restore")
+                }
+                Toggle("Caps Lock shortcuts", isOn: capsShortcutsBinding)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .accessibilityIdentifier("compact-caps-shortcuts")
+            }
+            .frame(minHeight: 48)
+            if capsLock.status == .needsPermission || capsLock.status == .pausedHyperkeyRunning {
+                capsStatusRow.padding(.bottom, DS.Spacing.small)
+            }
+            Divider()
+            compactSwitch(
+                "Tap for Caps Lock", detail: "Tap once to turn Caps Lock on or off.",
+                isOn: capsTapTogglesBinding, identifier: "compact-caps-tap"
+            )
+            .disabled(!enabled)
+            .foregroundStyle(enabled ? .primary : .tertiary)
+            Divider()
+            DSSettingRow("Modifier keys", detail: "Choose which keys Caps Lock acts as when held.") {
+                Picker("Modifier keys", selection: capsChordBinding) {
+                    Text("⌃ ⌥ ⌘").tag(false)
+                    Text("⌃ ⌥ ⌘ ⇧").tag(true)
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .frame(width: 114)
+                .accessibilityIdentifier("compact-caps-chord")
+            }
+            .frame(minHeight: 48)
+            .disabled(!enabled)
+            .foregroundStyle(enabled ? .primary : .tertiary)
+        }
+    }
+
+    private var allGranted: Bool {
+        PermissionKind.allCases.allSatisfy { permissions.isGranted($0) }
+    }
+
+    private var permissionSummary: String {
+        if allGranted { return "All granted" }
+        let missing = permissions.missingRequired.count
+        if missing > 0 { return "\(missing) required" }
+        if permissions.requirements.isEmpty { return "No access needed" }
+        return "Required access granted"
+    }
+
+    private func reason(for kind: PermissionKind) -> String {
+        switch kind {
+        case .accessibility: "Read and replace selections"
+        case .inputMonitoring: "Use Caps Lock shortcuts"
+        case .screenRecording: "Optional for screen context"
+        case .microphone: "Record dictation"
+        }
+    }
+
+    private var permissionControls: some View {
+        VStack(spacing: 0) {
+            ForEach(PermissionKind.allCases) { kind in
+                HStack(spacing: DS.Spacing.small) {
+                    Text(kind.title).frame(width: 146, alignment: .leading)
+                    Text(reason(for: kind)).font(.callout).foregroundStyle(.secondary)
+                    Spacer()
+                    if permissions.isGranted(kind) {
+                        Label("Granted", systemImage: "checkmark")
+                            .font(.callout)
+                            .foregroundStyle(DS.Feature.shortcut.color)
+                    } else {
+                        Button("Grant…") { PermissionGuideController.shared.begin(kinds: [kind]) }
+                            .controlSize(.small)
+                            .accessibilityLabel("Grant \(kind.title)")
+                            .accessibilityIdentifier("grant-\(kind.rawValue)")
+                    }
+                }
+                .frame(minHeight: 29)
+                .help(kind.reason)
+                Divider()
+            }
+            DisclosureGroup("Processing and stored data") {
+                VStack(alignment: .leading, spacing: DS.Spacing.medium) {
+                    privacyContent
+                }
+                .padding(.vertical, DS.Spacing.medium)
+            }
+            .font(.callout)
+            .frame(minHeight: 30)
+            .accessibilityIdentifier("compact-data-details")
+        }
+        .onAppear { permissions.beginPolling() }
+        .onDisappear { permissions.endPolling() }
+    }
+
+    private var developerControls: some View {
+        VStack(spacing: 0) {
+            compactSwitch(
+                "Developer mode", detail: "Show feature flags and diagnostics.",
+                isOn: developerModeBinding, identifier: "compact-developer-mode"
+            )
+            Divider()
+            if developer.isUnlocked {
+                compactSwitch(
+                    "Use classic sidebar", detail: "Restore the original window layout.",
+                    isOn: $classicSidebar, identifier: "classic-sidebar-flag"
+                )
+                Divider()
+                DSSettingRow("Diagnostic logging", detail: "Choose how much detail to record.") {
+                    Button("Open diagnostics") { navigation.select(.developer) }
+                        .font(.callout)
+                        .buttonStyle(.link)
+                        .accessibilityIdentifier("compact-open-developer")
+                    Picker("Diagnostic logging", selection: $developer.logLevel) {
+                        ForEach(DebugLog.Level.allCases) { level in
+                            Text(level.title).tag(level)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .frame(width: 104)
+                }
+                .frame(minHeight: 48)
+            } else {
+                Label("Turn on Developer mode to access the classic sidebar and diagnostics.",
+                      systemImage: "chevron.left.forwardslash.chevron.right")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 96, alignment: .leading)
+            }
         }
     }
 
@@ -267,11 +560,11 @@ struct SettingsPageView: View {
     private var capsStatusRow: some View {
         switch capsLock.status {
         case .active:
-            DSStatusIndicator(tone: .success, text: "Active — Caps Lock is the shortcut modifier")
+            DSStatusIndicator(tone: .success, text: "Caps Lock shortcuts are active")
         case .pausedHyperkeyRunning:
             DSStatusIndicator(
                 tone: .neutral,
-                text: "Paused — Hyperkey or Superkey is running"
+                text: "Paused while Hyperkey or Superkey is running"
             )
         case .needsPermission:
             HStack(spacing: DS.Spacing.medium) {
@@ -332,31 +625,33 @@ struct SettingsPageView: View {
 
     private var writingContent: some View {
         Group {
-            DSSection("Context and personalization") {
-                VStack(spacing: 0) {
-                    DSToggleRow(
-                        title: "Screen context",
-                        detail: "Read terms near the cursor to improve suggestions and dictation. Screen contents are never stored.",
-                        isOn: $autocomplete.screenContextEnabled
-                    )
-                    DSRowDivider()
-                    DSToggleRow(
-                        title: "Conversation awareness",
-                        detail: "Read the visible conversation thread (Slack, Mail, Messages) to draft replies and keep suggestions on-topic. Uses Accessibility, with the screen as fallback. Read once per request, never stored.",
-                        isOn: $autocomplete.conversationContextEnabled,
-                        disabled: !autocomplete.screenContextEnabled
-                    )
-                    DSRowDivider()
-                    DSToggleRow(
-                        title: "Learn my style",
-                        detail: "Store accepted suggestions locally to steer future writing.",
-                        isOn: $autocomplete.memoryEnabled
-                    )
+            if !compact {
+                DSSection("Context and personalization") {
+                    VStack(spacing: 0) {
+                        DSToggleRow(
+                            title: "Screen context",
+                            detail: "Read terms near the cursor to improve suggestions and dictation. Screen contents are never stored.",
+                            isOn: $autocomplete.screenContextEnabled
+                        )
+                        DSRowDivider()
+                        DSToggleRow(
+                            title: "Conversation awareness",
+                            detail: "Read the visible conversation thread (Slack, Mail, Messages) to draft replies and keep suggestions on-topic. Uses Accessibility, with the screen as fallback. Read once per request, never stored.",
+                            isOn: $autocomplete.conversationContextEnabled,
+                            disabled: !autocomplete.screenContextEnabled
+                        )
+                        DSRowDivider()
+                        DSToggleRow(
+                            title: "Learn my style",
+                            detail: "Store accepted suggestions locally to steer future writing.",
+                            isOn: $autocomplete.memoryEnabled
+                        )
+                    }
+                    .dsCard()
                 }
-                .dsCard()
             }
 
-            DSSection("Style profile") {
+            DSSection(compact ? "Writing guide" : "Style profile") {
                 VStack(alignment: .leading, spacing: DS.Spacing.medium) {
                     Text(
                         styleProfile.isEmpty
@@ -415,33 +710,35 @@ struct SettingsPageView: View {
                 .dsCard()
             }
 
-            DSSection("Permissions") {
-                VStack(spacing: 0) {
-                    permissionRow(
-                        title: "Accessibility",
-                        granted: autocomplete.isPermissionGranted,
-                        detail: "Reads focused text fields, speaks or rewrites the selection, and inserts results."
-                    ) {
-                        autocomplete.requestPermission()
+            if !compact {
+                DSSection("Permissions") {
+                    VStack(spacing: 0) {
+                        permissionRow(
+                            title: "Accessibility",
+                            granted: autocomplete.isPermissionGranted,
+                            detail: "Reads focused text fields, speaks or rewrites the selection, and inserts results."
+                        ) {
+                            autocomplete.requestPermission()
+                        }
+                        DSRowDivider()
+                        permissionRow(
+                            title: "Screen Recording",
+                            granted: autocomplete.isScreenContextPermitted,
+                            detail: "Optional. Reads visible terms when Screen context is on."
+                        ) {
+                            autocomplete.requestScreenContextPermission()
+                        }
+                        DSRowDivider()
+                        permissionRow(
+                            title: "Microphone",
+                            granted: dictation.isMicPermitted,
+                            detail: "Required only for Dictation."
+                        ) {
+                            Task { await dictation.requestMicrophonePermission() }
+                        }
                     }
-                    DSRowDivider()
-                    permissionRow(
-                        title: "Screen Recording",
-                        granted: autocomplete.isScreenContextPermitted,
-                        detail: "Optional. Reads visible terms when Screen context is on."
-                    ) {
-                        autocomplete.requestScreenContextPermission()
-                    }
-                    DSRowDivider()
-                    permissionRow(
-                        title: "Microphone",
-                        granted: dictation.isMicPermitted,
-                        detail: "Required only for Dictation."
-                    ) {
-                        Task { await dictation.requestMicrophonePermission() }
-                    }
+                    .dsCard()
                 }
-                .dsCard()
             }
 
             DSSection("Stored data") {
@@ -476,14 +773,15 @@ struct SettingsPageView: View {
                 .dsCard()
 
                 DisclosureGroup("Advanced") {
-                    HStack {
+                    let links = compact ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+                    links {
                         Button("Reveal style memory in Finder") {
                             NSWorkspace.shared.activateFileViewerSelecting([memory.url])
                         }
                         Button("Reveal spelling memory") {
                             NSWorkspace.shared.activateFileViewerSelecting([spellMemory.url])
                         }
-                        Spacer()
+                        if !compact { Spacer() }
                         Button("Open Diagnostics Log") {
                             NSWorkspace.shared.open(DebugLog.url)
                         }

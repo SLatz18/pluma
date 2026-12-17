@@ -104,7 +104,7 @@ enum NavigationFocus: String, Hashable, Sendable {
 final class MainNavigation: ObservableObject {
     static let shared = MainNavigation()
 
-    @Published var page: MainPage? = .overview
+    @Published private(set) var page: MainPage? = .overview
     @Published private(set) var focus: NavigationFocus?
 
     private struct ReturnRoute {
@@ -114,12 +114,33 @@ final class MainNavigation: ObservableObject {
 
     private var returnRoute: ReturnRoute?
     private var contextualTarget: MainPage?
+    private var lastTool: MainPage = .overview
+
+    var showingSettings: Bool {
+        !MainPage.tools.contains(page ?? .overview)
+    }
+
+    func toggleSettings() {
+        if showingSettings {
+            closeSettings()
+        } else {
+            select(.general)
+        }
+    }
+
+    /// Remember the last tool independently from the one-step links between
+    /// advanced settings and a particular control on a tool page.
+    func closeSettings() {
+        guard let page, showingSettings else { return }
+        if let source = returnPage(from: page), MainPage.tools.contains(source) {
+            goBack(from: page)
+        } else {
+            select(lastTool)
+        }
+    }
 
     func select(_ newPage: MainPage?) {
-        page = newPage ?? .overview
-        focus = nil
-        returnRoute = nil
-        contextualTarget = nil
+        navigate(to: newPage ?? .overview)
     }
 
     func navigate(
@@ -128,6 +149,9 @@ final class MainNavigation: ObservableObject {
         returningTo returnPage: MainPage? = nil,
         returnFocus: NavigationFocus? = nil
     ) {
+        if MainPage.tools.contains(target) {
+            lastTool = target
+        }
         self.focus = focus
         if let returnPage {
             returnRoute = ReturnRoute(page: returnPage, focus: returnFocus)
@@ -150,10 +174,7 @@ final class MainNavigation: ObservableObject {
 
     func goBack(from page: MainPage) {
         guard contextualTarget == page, let route = returnRoute else { return }
-        returnRoute = nil
-        contextualTarget = nil
-        focus = route.focus
-        self.page = route.page
+        navigate(to: route.page, focus: route.focus)
     }
 }
 
@@ -163,6 +184,8 @@ struct MainWindowView: View {
     @ObservedObject private var navigation = MainNavigation.shared
 
     @AppStorage(Preferences.classicSidebarKey) private var classicSidebar = false
+    // Keep text in memory while a trip to Settings replaces the Reader view.
+    @State private var readerDraft = ""
     private let featurePages = MainPage.tools
 
     // The Dev page is filtered out rather than disabled: locked, it is not in
@@ -205,11 +228,6 @@ struct MainWindowView: View {
             CompactTabs(pages: featurePages, selection: currentPage, select: navigation.select)
                 .padding(.horizontal, DS.Spacing.xLarge)
                 .padding(.top, 6)
-            if settingsPages.contains(currentPage) {
-                CompactTabs(pages: settingsPages, selection: currentPage, select: navigation.select)
-                    .padding(.horizontal, DS.Spacing.xLarge)
-                    .padding(.top, DS.Spacing.small)
-            }
             detailContent
                 .id(currentPage)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -226,12 +244,20 @@ struct MainWindowView: View {
             }
             .sharedBackgroundVisibility(.hidden)
             ToolbarItem(placement: .primaryAction) {
-                Button("Settings", systemImage: "gearshape") {
-                    navigation.select(.general)
+                Button(action: navigation.toggleSettings) {
+                    Image(systemName: "gearshape")
+                        .font(.body.weight(.medium))
+                        .frame(width: 28, height: 28)
+                        .foregroundStyle(navigation.showingSettings ? DS.Compact.insetForeground : Color.primary)
+                        .background(navigation.showingSettings ? DS.Compact.accent : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: DS.Radius.badge))
+                        .contentShape(Rectangle())
                 }
-                .labelStyle(.iconOnly)
+                .buttonStyle(.plain)
+                .accessibilityLabel(navigation.showingSettings ? "Close Settings" : "Settings")
+                .accessibilityAddTraits(navigation.showingSettings ? .isSelected : [])
                 .accessibilityIdentifier("open-compact-settings")
-                .help("Settings (⌘,)")
+                .help(navigation.showingSettings ? "Close Settings (Esc)" : "Settings (⌘,)")
             }
             .sharedBackgroundVisibility(.hidden)
         }
@@ -322,7 +348,7 @@ struct MainWindowView: View {
         case .dictation:
             DictationView()
         case .reader:
-            ReaderView()
+            ReaderView(playgroundText: $readerDraft)
         case .general:
             SettingsPageView(destination: .general)
         case .ai:

@@ -131,6 +131,7 @@
 		A8F460257882317766A12FEC /* SelectionRewriteController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9DBF25FE3E08E7E4AEE1713 /* SelectionRewriteController.swift */; };
 		A9D6B0D1B7C6A506763B5B6D /* HotkeyDebouncerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3F2EF8BFEA3DB31A1A2075E /* HotkeyDebouncerTests.swift */; };
 		AA5636A7ED1F08E53956AA78 /* OpenAIFileTranscriber.swift in Sources */ = {isa = PBXBuildFile; fileRef = 149523C331CAAD2059DDE1E1 /* OpenAIFileTranscriber.swift */; };
+		B051243D17F6BA59A0AE562A /* CompactToolSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = B14CAADAE694944A2E0F9101 /* CompactToolSettings.swift */; };
 		B1C5A31B85FD1485798F4A26 /* CompactWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE69AB2B32ABEAFD068A422F /* CompactWindow.swift */; };
 		B77E036F1BFC1752A7E2046E /* OpenAISpeechEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A774F812419045B310BA306E /* OpenAISpeechEngine.swift */; };
 		B81A6789BD67ADCA98BAEFAA /* OpenAIChatEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAA05E33B013937A4459EF73 /* OpenAIChatEngine.swift */; };
@@ -313,6 +314,7 @@
 		AA9C4ACD202C31BC55A92619 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		AB437C10010152518C81A986 /* RewriteProviderChoice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RewriteProviderChoice.swift; sourceTree = "<group>"; };
 		AC762D192D449FE288D14887 /* RewriteOutputSanitizerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RewriteOutputSanitizerTests.swift; sourceTree = "<group>"; };
+		B14CAADAE694944A2E0F9101 /* CompactToolSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompactToolSettings.swift; sourceTree = "<group>"; };
 		B2AB3FCD886D0901C50AD85F /* ReaderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderView.swift; sourceTree = "<group>"; };
 		B4755D8D0CD7A5616AD102E9 /* PermissionPlanTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PermissionPlanTests.swift; sourceTree = "<group>"; };
 		B58E03E536B1FB6D5C93EDB3 /* DictationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DictationView.swift; sourceTree = "<group>"; };
@@ -513,6 +515,7 @@
 		66A5CF939E84F599CBB00664 /* DesignSystem */ = {
 			isa = PBXGroup;
 			children = (
+				B14CAADAE694944A2E0F9101 /* CompactToolSettings.swift */,
 				CE69AB2B32ABEAFD068A422F /* CompactWindow.swift */,
 				3840F0DE7C1F8D8948F774D2 /* ComponentPreviews.swift */,
 				5B70B7FB7C8F64DB5D959FB6 /* Components.swift */,
@@ -894,6 +897,7 @@
 				B88DC6EBC46F63F1A087B869 /* CleanupProviderChoice.swift in Sources */,
 				DA2DB201B4550472F1500D6F /* ClipboardHistoryController.swift in Sources */,
 				1541723E41A4CDCFE9A024B6 /* ClipboardRewriteController.swift in Sources */,
+				B051243D17F6BA59A0AE562A /* CompactToolSettings.swift in Sources */,
 				B1C5A31B85FD1485798F4A26 /* CompactWindow.swift in Sources */,
 				679D3C91845E4F1773F66CE6 /* ComparisonRunner.swift in Sources */,
 				279174CEC231BFF062B72674 /* CompletionDirective.swift in Sources */,

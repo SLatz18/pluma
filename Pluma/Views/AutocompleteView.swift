@@ -16,49 +16,72 @@ struct AutocompleteView: View {
             subtitle: "Suggestions appear at the caret while you type in any app."
         ) {
             if compact {
-                CompactTitle(page: .autocomplete, shortcut: "Tab", enabled: $coordinator.isEnabled,
-                             disabled: !coordinator.isPermissionGranted)
-                if !coordinator.isPermissionGranted {
-                    Button("Grant Accessibility access…") { coordinator.requestPermission() }
-                } else if coordinator.activity == .unavailable {
-                    DSStatusRow(color: statusColor, text: statusText)
-                }
-                CompactSuggestionPreview(inline: $coordinator.inlineSuggestions)
-                CompactRow(title: "Correct misspellings", detail: "Offer spelling fixes before the next word.") {
-                    Toggle("Correct misspellings", isOn: $coordinator.spellCorrectionEnabled)
-                        .labelsHidden().toggleStyle(.switch).disabled(!coordinator.isPermissionGranted)
-                }
-                .padding(.horizontal, DS.Spacing.large)
-                .compactSurface()
-                CompactOptions("Directives and spelling memory") {
-                    directives
-                    if coordinator.spellCorrectionEnabled {
-                        DSToggleRow(
-                            title: "Remember corrections",
-                            detail: "Keep accepted spelling fixes on this Mac.",
-                            isOn: $coordinator.spellMemoryEnabled,
-                            disabled: !coordinator.isPermissionGranted
-                        )
-                        .dsCard()
-                    }
-                }
+                compactControls
+                Text("Preview").font(.body.weight(.medium))
+                CompactSuggestionPreview(inline: coordinator.inlineSuggestions)
+                CompactOptions("Directives") { directives }
             } else {
                 heroCard
                 directives
                 suggestionAppearance
+                DSSharedSettingLink(
+                    title: "Screen context and style",
+                    value: sharedSettingsSummary,
+                    systemImage: "brain",
+                    destination: .writing
+                )
+                .dsCard()
             }
 
-            DSSharedSettingLink(
-                title: "Screen context and style",
-                value: sharedSettingsSummary,
-                systemImage: "brain",
-                destination: .writing
-            )
-            .dsCard()
-
             DSPageFootnote(
-                text: "macOS never shares password fields. Accepted style memory and spelling corrections are stored only when enabled, and can be managed in Settings → Privacy."
+                text: compact
+                    ? "Manage saved phrases and spelling corrections in Settings → Privacy & permissions → Processing and stored data."
+                    : "Manage saved phrases and spelling corrections in Settings → Privacy."
             )
+        }
+    }
+
+    private var compactControls: some View {
+        VStack(alignment: .leading, spacing: DS.Spacing.medium) {
+            CompactTitle(page: .autocomplete, shortcut: "Tab", enabled: $coordinator.isEnabled,
+                         disabled: !coordinator.isPermissionGranted)
+            if !coordinator.isPermissionGranted {
+                Button("Grant Accessibility access…") { coordinator.requestPermission() }
+            } else if coordinator.activity == .unavailable {
+                DSStatusRow(color: statusColor, text: statusText)
+            }
+            VStack(spacing: 0) {
+                DSSettingRow("Suggestion style") {
+                    Picker("Suggestion style", selection: $coordinator.inlineSuggestions) {
+                        Text("Popup").tag(false)
+                        Text("Inline").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: DS.Control.providerWidth)
+                }
+                .frame(minHeight: 46)
+                Divider()
+                DSToggleRow(
+                    title: "Correct misspellings",
+                    isOn: $coordinator.spellCorrectionEnabled,
+                    disabled: !coordinator.isPermissionGranted
+                )
+                .frame(minHeight: 39)
+                Divider()
+                DSToggleRow(
+                    title: "Remember corrections",
+                    isOn: $coordinator.spellMemoryEnabled,
+                    disabled: !coordinator.isPermissionGranted || !coordinator.spellCorrectionEnabled
+                )
+                .frame(minHeight: 39)
+                .help("Keep accepted spelling fixes on this Mac.")
+            }
+            .padding(.horizontal, DS.Spacing.large)
+            .compactSurface()
+
+            CompactContextSettings(sharedWith: .dictation)
+            CompactWritingEngine(page: .autocomplete)
         }
     }
 
@@ -214,22 +237,10 @@ struct SuggestionSample {
 }
 
 private struct CompactSuggestionPreview: View {
-    @Binding var inline: Bool
+    let inline: Bool
     @State private var sample = SuggestionSample()
 
     var body: some View {
-        HStack {
-            Text("Suggestion style").font(.body.weight(.semibold))
-            Spacer()
-            Picker("Suggestion style", selection: $inline) {
-                Text("Popup").tag(false)
-                Text("Inline").tag(true)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(width: 178)
-            .onChange(of: inline) { sample = SuggestionSample() }
-        }
         VStack(spacing: DS.Spacing.large) {
             HStack(spacing: 0) {
                 Text(sample.text)
@@ -256,6 +267,7 @@ private struct CompactSuggestionPreview: View {
         }
         .frame(maxWidth: .infinity, minHeight: 136)
         .compactSurface(fill: DS.Compact.inset)
+        .onChange(of: inline) { sample = SuggestionSample() }
         HStack {
             Button("Replay", systemImage: "arrow.counterclockwise") { sample = SuggestionSample() }
                 .buttonStyle(.plain).foregroundStyle(DS.Compact.accent)

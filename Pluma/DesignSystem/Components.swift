@@ -302,6 +302,7 @@ struct DSShortcutCard: View {
 /// (Safari-style chrome), so this scaffold does not repeat it inline.
 struct DSPage<Content: View>: View {
     @Environment(\.compactWindow) private var compact
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let title: String
     let subtitle: String
     var eyebrow: String? = nil
@@ -329,16 +330,22 @@ struct DSPage<Content: View>: View {
     }
 
     var body: some View {
+        VStack(spacing: 0) {
+            if compact && showsCompactTitle {
+                CompactSettingsHeader(title: title, identifier: pageIdentifier ?? title)
+                    .padding(.horizontal, 25)
+                    .padding(.top, DS.Spacing.large)
+            }
+            scrollContent
+        }
+        .background(compact ? Color.clear : DS.pageBackground)
+    }
+
+    private var scrollContent: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: compact ? DS.Spacing.large : DS.sectionGap) {
-                    if compact {
-                        if showsCompactTitle {
-                            Text(title)
-                                .font(DS.Compact.title)
-                                .accessibilityIdentifier(pageIdentifier ?? title)
-                        }
-                    } else {
+                    if !compact {
                         introduction
                     }
 
@@ -352,12 +359,11 @@ struct DSPage<Content: View>: View {
             .task(id: scrollTarget) {
                 guard let scrollTarget else { return }
                 await Task.yield()
-                withAnimation(DS.Motion.spring) {
+                withAnimation(DS.Motion.reveal(reduceMotion: reduceMotion)) {
                     proxy.scrollTo(scrollTarget, anchor: .center)
                 }
             }
         }
-        .background(compact ? Color.clear : DS.pageBackground)
         .accessibilityLabel(title)
     }
 

@@ -27,12 +27,17 @@ size, locally constructed card, badge, or pill in a user-facing view.
 Feature pages use `DSFeaturePage`, which supplies the shared header and
 WHEN → THEN → RESULT flow. Put feature-specific controls below it.
 
-There is one window and one navigation. Settings are ordinary sidebar pages
-(General, AI, Writing, Privacy — a "Settings" sidebar group rendered by
-`SettingsPageView`), not a second window; ⌘, and the menu bar's Settings…
-select the General page. Shared AI, context, style, and privacy settings
-appear once on those pages and are referenced from features with
-`DSSharedSettingLink`, which navigates the sidebar to the page it names.
+Both layouts use one window and `MainNavigation`. In Compact, the gear,
+⌘, and the menu bar's Settings… open Settings directly in the same frame.
+Keep the five tool tabs visible and the gear highlighted. Done, Escape and
+the active gear return to the last tool. Keep the header fixed while the
+content scrolls. Keyboard, Privacy & permissions and Developer expand in
+place, one at a time. Classic retains its General, AI, Writing and Privacy
+sidebar pages. Its layout flag lives under Developer mode in Compact.
+
+Keep feature controls on the tool that uses them. Autocomplete and Dictation
+share `CompactContextSettings` and the same coordinator. Tool links open
+advanced model or style settings, and the Overview footer opens AI or Privacy.
 
 The AI page is the one control center for every engine, model, voice, data-path
 badge, and shared OpenAI credential. It binds directly to each owning feature
@@ -77,19 +82,11 @@ still fail CI.
 
 ### Where status lives
 
-Status — the app talking about itself: "Rewriting 2 of 3…", "Listening",
-permission walls, failures — is presented by `SuggestionOverlayController` as
-a Liquid Glass capsule that descends out from under the notch (`NotchHUDRenderer`,
-framed by `NotchGeometry`). Displays without a notch get the same capsule
-hanging from the top centre. Settings → General → Status notices moves it back
-to the caret; the HUD also yields automatically while another notch app
-(Alcove, boring.notch, NotchNook) is running.
-
-Text the writer is about to accept never moves: ghost text, the suggestion
-chip, and the live dictation transcript stay at the caret, because that is
-where the words will land. New status surfaces route through
-`OverlayPresentation.status(...)` and inherit the placement; they must not
-position their own panels.
+Use `OverlayPresentation.status(...)` for progress, listening, permission
+requests and failure notices. `SuggestionOverlayController` defaults to
+Bottom center. Status notices in Settings (General in Classic) also offers
+At the notch and Near the caret. Keep Autocomplete's Popup and Inline
+choices on its own page, independent of the Settings navigation.
 
 ## Review
 

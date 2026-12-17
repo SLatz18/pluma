@@ -10,7 +10,8 @@ final class PlumaNavigationUITests: XCTestCase {
         app.launchArguments += [
             "-ApplePersistenceIgnoreState", "YES",
             "--pluma-ui-openai-state", "missing",
-            "-pluma.useClassicSidebar", "NO"
+            "-pluma.useClassicSidebar", "NO",
+            "-pluma.developerModeEnabled", "NO"
         ]
         app.launch()
     }
@@ -34,7 +35,15 @@ final class PlumaNavigationUITests: XCTestCase {
         XCTAssertTrue(gear.waitForExistence(timeout: 5))
         gear.click()
         XCTAssertTrue(app.descendants(matching: .any)["settings-general"].waitForExistence(timeout: 2))
-        XCTAssertTrue(app.descendants(matching: .any)["classic-sidebar-flag"].exists)
+        let controls = app.descendants(matching: .any)
+        XCTAssertFalse(controls["nav-general"].exists)
+        XCTAssertTrue(controls["compact-caps-shortcuts"].exists)
+        controls["compact-section-privacy"].click()
+        XCTAssertTrue(controls["compact-data-details"].waitForExistence(timeout: 2))
+        controls["compact-section-developer"].click()
+        XCTAssertTrue(controls["compact-developer-mode"].waitForExistence(timeout: 2))
+        XCTAssertFalse(controls["classic-sidebar-flag"].exists)
+        XCTAssertFalse(controls["compact-caps-shortcuts"].exists)
 
         app.terminate()
         app.launchArguments = ["-ApplePersistenceIgnoreState", "YES",
@@ -44,6 +53,7 @@ final class PlumaNavigationUITests: XCTestCase {
         XCTAssertFalse(gear.exists)
         app.descendants(matching: .any)["nav-general"].click()
         XCTAssertTrue(app.descendants(matching: .any)["settings-general"].waitForExistence(timeout: 2))
+        XCTAssertTrue(controls["classic-sidebar-flag"].exists)
     }
 
     func testCompactSupportsKeyboardTraversalAtMinimumWindowSize() {
@@ -54,25 +64,47 @@ final class PlumaNavigationUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["rewrite-page"].waitForExistence(timeout: 2))
     }
 
-    // Settings are sidebar pages in the main window — one surface, no second
-    // window. ⌘, lands on General; the sidebar reaches AI, Writing, and Privacy.
-    func testSettingsExposeGeneralAIWritingAndPrivacy() {
-        XCTAssertTrue(app.descendants(matching: .any)["overview-page"].waitForExistence(timeout: 5))
-
+    func testGearDoneAndEscapeReturnToReaderWithDraftIntact() {
+        let controls = app.descendants(matching: .any)
+        let gear = controls["open-compact-settings"]
+        XCTAssertTrue(gear.waitForExistence(timeout: 5))
+        controls["nav-reader"].click()
+        let draft = controls["compact-reader-preview"]
+        XCTAssertTrue(draft.waitForExistence(timeout: 2))
+        draft.click()
+        draft.typeText("Keep this draft")
+        let size = app.windows.firstMatch.frame.size
+        gear.click()
+        XCTAssertTrue(controls["settings-general"].waitForExistence(timeout: 2))
+        XCTAssertEqual(app.windows.firstMatch.frame.size, size)
+        XCTAssertTrue(controls["nav-reader"].exists)
+        XCTAssertFalse(controls["contextual-back-reader"].exists)
+        gear.click()
+        XCTAssertTrue(draft.waitForExistence(timeout: 2))
         app.typeKey(",", modifierFlags: .command)
-        XCTAssertTrue(app.descendants(matching: .any)["settings-general"].waitForExistence(timeout: 3))
+        XCTAssertTrue(controls["settings-general"].waitForExistence(timeout: 2))
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(draft.waitForExistence(timeout: 2))
+        gear.click()
+        controls["close-compact-settings"].click()
+        XCTAssertTrue(draft.waitForExistence(timeout: 2))
+        XCTAssertEqual(draft.value as? String, "Keep this draft")
+    }
 
-        for page in ["ai", "writing", "privacy"] {
-            app.descendants(matching: .any)["nav-\(page)"].click()
-            XCTAssertTrue(
-                app.descendants(matching: .any)["settings-\(page)"].waitForExistence(timeout: 2)
-            )
+    func testStyleProfileReturnsToTheToolThatOpenedIt() {
+        let controls = app.descendants(matching: .any)
+        for tool in ["autocomplete", "dictation"] {
+            XCTAssertTrue(controls["nav-\(tool)"].waitForExistence(timeout: 5))
+            controls["nav-\(tool)"].click()
+            controls["shared-setting-writing"].click()
+            XCTAssertTrue(controls["settings-writing"].waitForExistence(timeout: 2))
+            controls["close-compact-settings"].click()
+            XCTAssertTrue(controls["\(tool)-page"].waitForExistence(timeout: 2))
         }
     }
 
     func testAIControlCenterRoutesToDictationAndBackToExactSection() {
-        app.typeKey(",", modifierFlags: .command)
-        let ai = app.descendants(matching: .any)["nav-ai"]
+        let ai = app.descendants(matching: .any)["shared-setting-ai"]
         XCTAssertTrue(ai.waitForExistence(timeout: 5))
         ai.click()
         XCTAssertTrue(app.descendants(matching: .any)["settings-ai"].waitForExistence(timeout: 3))

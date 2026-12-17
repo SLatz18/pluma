@@ -42,11 +42,10 @@ struct DictationView: View {
 
             if compact {
                 compactControls
-                CompactOptions("Shortcut, transcription and replies", target: featureScrollTarget) {
+                CompactOptions("Shortcuts, cleanup steps and replies") {
                     shortcutCard
                     cleanupRecipeSection
                     draftReplySection
-                    transcriptionSection
                 }
             } else {
                 heroCard
@@ -60,17 +59,17 @@ struct DictationView: View {
                 draftReplySection
 
                 transcriptionSection
-            }
 
-            DSSharedSettingLink(
-                title: "Shared screen context",
-                value: autocomplete.screenContextEnabled
-                    ? "On · improves names and visible terms"
-                    : "Off",
-                systemImage: "rectangle.dashed.badge.record",
-                destination: .writing
-            )
-            .dsCard()
+                DSSharedSettingLink(
+                    title: "Shared screen context",
+                    value: autocomplete.screenContextEnabled
+                        ? "On · improves names and visible terms"
+                        : "Off",
+                    systemImage: "rectangle.dashed.badge.record",
+                    destination: .writing
+                )
+                .dsCard()
+            }
 
             DSPageFootnote(text: privacyNote)
         }
@@ -166,7 +165,7 @@ struct DictationView: View {
                         Text(
                             isRecordingDraft
                                 ? "Press and hold the new shortcut. Esc cancels."
-                                : "Hold to speak an intent. Uses the same cleanup model below to write the reply."
+                                : "Hold to speak an intent. Uses the cleanup model to write the reply."
                         )
                         .font(DS.meta)
                         .foregroundStyle(.secondary)
@@ -191,7 +190,9 @@ struct DictationView: View {
                         DSNoticeRow(
                             systemImage: "rectangle.dashed",
                             tint: .orange,
-                            text: "Turn on Screen context and Conversation awareness in Settings → Writing so pluma can see the thread. Without them, this shortcut inserts plain dictation."
+                            text: compact
+                                ? "Turn on Screen context and Conversation awareness above to draft replies. Otherwise, the shortcut inserts plain dictation."
+                                : "Turn on Screen context and Conversation awareness in Settings → Writing so pluma can see the thread. Without them, this shortcut inserts plain dictation."
                         )
                     }
                 }
@@ -253,6 +254,29 @@ struct DictationView: View {
         )
     }
 
+    private var transcriptionPicker: some View {
+        Picker("Transcribe with", selection: $controller.provider) {
+            ForEach(DictationProviderChoice.allCases) { choice in
+                Text(choice.title).tag(choice)
+            }
+        }
+        .labelsHidden()
+        .frame(width: compact ? DS.Control.providerWidth : 160)
+        .focused($isEnginePickerFocused)
+        .accessibilityIdentifier("dictation-transcription-engine")
+    }
+
+    private var cleanupPicker: some View {
+        Picker("Clean up with", selection: $controller.cleanupProvider) {
+            ForEach(CleanupProviderChoice.allCases) { choice in
+                Text(choice.title).tag(choice)
+            }
+        }
+        .labelsHidden()
+        .frame(width: compact ? DS.Control.providerWidth : 160)
+        .accessibilityIdentifier("dictation-cleanup-engine")
+    }
+
     private var transcriptionSection: some View {
         DSSection(
             "Transcription and cleanup",
@@ -260,16 +284,14 @@ struct DictationView: View {
             identifier: NavigationFocus.dictationEngines.scrollTarget
         ) {
             VStack(spacing: 0) {
-                if !compact {
-                    DSToggleRow(
-                        title: "Clean up with AI",
-                        detail: "Removes filler words and false starts, fixes punctuation. Keeps your wording; if it fails, the raw transcript is inserted.",
-                        isOn: $controller.cleanupEnabled,
-                        disabled: !controller.isEnabled
-                    )
+                DSToggleRow(
+                    title: "Clean up with AI",
+                    detail: "Removes filler words and false starts, fixes punctuation. Keeps your wording; if it fails, the raw transcript is inserted.",
+                    isOn: $controller.cleanupEnabled,
+                    disabled: !controller.isEnabled
+                )
 
-                    DSRowDivider()
-                }
+                DSRowDivider()
 
                 DisclosureGroup(isExpanded: $showAdvanced) {
                     VStack(spacing: 0) {
@@ -277,14 +299,7 @@ struct DictationView: View {
                             "Transcribe with",
                             detail: controller.provider.detail
                         ) {
-                            Picker("Transcribe with", selection: $controller.provider) {
-                                ForEach(DictationProviderChoice.allCases) { choice in
-                                    Text(choice.title).tag(choice)
-                                }
-                            }
-                            .labelsHidden()
-                            .frame(width: 160)
-                            .focused($isEnginePickerFocused)
+                            transcriptionPicker
                         }
 
                         if controller.cleanupEnabled {
@@ -292,14 +307,7 @@ struct DictationView: View {
 
                             DSSettingRow("Clean up with") {
                                 HStack(spacing: 8) {
-                                    Picker("Clean up with", selection: $controller.cleanupProvider) {
-                                        ForEach(CleanupProviderChoice.allCases) { choice in
-                                            Text(choice.title).tag(choice)
-                                        }
-                                    }
-                                    .labelsHidden()
-                                    .frame(width: 160)
-
+                                    cleanupPicker
                                     cleanupModelControl
                                 }
                             }
@@ -338,7 +346,7 @@ struct DictationView: View {
             "Cleanup steps",
             detail: controller.cleanupEnabled
                 ? "Stack directives for the cleanup pass. They apply in order."
-                : "Stack directives for the cleanup pass. Turn on Clean up with AI below to use them."
+                : "Turn on speech cleanup to apply steps in the order you select them."
         ) {
             LazyVGrid(columns: columns, spacing: DS.Spacing.medium) {
                 ForEach(CleanupDirective.allCases) { directive in
@@ -465,7 +473,7 @@ struct DictationView: View {
 
     private func applyNavigationFocus(_ focus: NavigationFocus?) {
         guard focus == .dictationEngines else { return }
-        showAdvanced = true
+        if !compact { showAdvanced = true }
         Task { @MainActor in
             await Task.yield()
             isEnginePickerFocused = true
@@ -524,63 +532,100 @@ struct DictationView: View {
         }
     }
 
-
     private var compactControls: some View {
-        VStack(spacing: DS.Spacing.large) {
+        VStack(alignment: .leading, spacing: DS.Spacing.medium) {
             CompactTitle(page: .dictation, shortcut: controller.shortcut.display, enabled: $controller.isEnabled)
-            VStack(spacing: 10) {
-                CompactWaveform(active: controller.activity == .listening) { controller.inputLevel }
-                if controller.activity == .idle && controller.isMicPermitted {
-                    Text("Ready to dictate").font(.body.weight(.medium))
-                } else {
-                    Text(statusText).font(.callout).multilineTextAlignment(.center)
-                }
-                if !controller.isMicPermitted {
-                    Button("Grant microphone access…") {
-                        Task { await controller.requestMicrophonePermission() }
-                    }
+            if controller.activity == .listening {
+                CompactWaveform(active: true) { controller.inputLevel }
+                    .frame(maxWidth: .infinity)
+            }
+            if controller.activity != .idle || !controller.isMicPermitted {
+                DSStatusRow(color: statusColor, text: statusText)
+            }
+            if !controller.isMicPermitted {
+                Button("Grant microphone access…") {
+                    Task { await controller.requestMicrophonePermission() }
                 }
             }
-            .frame(minHeight: 100)
-            VStack(spacing: 0) {
-                CompactRow(title: "Preferred microphone", detail: preferredStatus) {
-                    Text(preferredName).lineLimit(2).multilineTextAlignment(.trailing)
-                }
-                Divider()
-                CompactRow(title: "Current input", detail: inputHint) {
-                    microphonePicker
-                }
-                Divider()
-                CompactRow(title: "Clean up speech", detail: cleanupHint) {
-                    Toggle("Clean up speech", isOn: $controller.cleanupEnabled)
-                        .toggleStyle(.switch).labelsHidden().disabled(!controller.isEnabled)
-                }
-            }
-            .padding(.horizontal, DS.Spacing.large)
-            .compactSurface()
+
+            compactInputControls
+            CompactContextSettings(sharedWith: .autocomplete)
+            compactCleanupControls
         }
     }
 
-    private var preferredName: String {
-        if controller.microphoneUID.isEmpty { return "System default" }
-        return microphones.first { $0.id == controller.microphoneUID }?.name
-            ?? (controller.microphoneName.isEmpty ? "Saved microphone" : controller.microphoneName)
+    private var compactInputControls: some View {
+        VStack(spacing: 0) {
+            DSSettingRow("Microphone", detail: inputHint) {
+                microphonePicker
+            }
+            .padding(.vertical, DS.Spacing.xSmall)
+            .frame(minHeight: 46)
+            Divider()
+            DSSettingRow(
+                "Transcription",
+                detail: controller.provider == .openAI ? "Send audio to \(OpenAIEndpoint.destinationName())." : nil
+            ) {
+                transcriptionPicker
+                    .disabled(controller.activity == .listening || controller.activity == .tidying)
+            }
+            .frame(minHeight: 39)
+            .id(NavigationFocus.dictationEngines.scrollTarget)
+            Divider()
+            DSToggleRow(
+                title: "Clean up speech",
+                isOn: $controller.cleanupEnabled,
+                disabled: !controller.isEnabled
+            )
+            .frame(minHeight: 39)
+        }
+        .padding(.horizontal, DS.Spacing.large)
+        .compactSurface()
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(NavigationFocus.dictationEngines.scrollTarget)
     }
 
-    private var preferredStatus: String {
-        if controller.microphoneUID.isEmpty { return "Follows macOS." }
-        return microphones.contains { $0.id == controller.microphoneUID } ? "Connected" : "Disconnected"
+    private var compactCleanupControls: some View {
+        VStack(alignment: .leading, spacing: DS.Spacing.small) {
+            HStack(spacing: DS.Spacing.medium) {
+                Image(systemName: "sparkles")
+                    .foregroundStyle(DS.Compact.accent)
+                    .accessibilityHidden(true)
+                DSSettingRow("Cleanup engine", detail: cleanupHint) {
+                    cleanupPicker
+                        .disabled(!controller.cleanupEnabled && !controller.draftReplyEnabled)
+                }
+                CompactModelSettingsLink(page: .dictation, focus: .aiDictation, returnFocus: .dictationEngines)
+            }
+            if controller.cleanupProvider != .appleOnDevice,
+               controller.cleanupEnabled || controller.draftReplyEnabled {
+                DSSettingRow("Cleanup model") { cleanupModelControl }
+            }
+            if usesOpenAI {
+                openAICredentialRow
+            }
+        }
     }
 
     private var inputHint: String {
-        if microphones.isEmpty { return "No microphone available." }
-        if displayedID != controller.microphoneUID { return "Pluma will retry your preferred mic next time." }
-        return "Choose an input to change your preference."
+        guard !microphones.isEmpty else { return "No microphone available." }
+        if displayedID != controller.microphoneUID {
+            let preference = controller.microphoneName.isEmpty ? "the system input" : controller.microphoneName
+            return "Pluma will retry \(preference) on the next recording."
+        }
+        return controller.microphoneUID.isEmpty ? "Follow the system input." : "Use this microphone when available."
     }
 
     private var cleanupHint: String {
-        if !controller.cleanupProvider.isLocal { return "Send transcripts to \(OpenAIEndpoint.destinationName()) for cleanup." }
-        return "Remove filler words and fix punctuation."
+        // Reply drafting still uses this provider when speech cleanup is off.
+        if !controller.cleanupProvider.isLocal {
+            return controller.draftReplyEnabled
+                ? "Send text and reply context to \(OpenAIEndpoint.destinationName())."
+                : "Send transcripts to \(OpenAIEndpoint.destinationName()) for cleanup."
+        }
+        return controller.draftReplyEnabled
+            ? "Also used for draft replies."
+            : "Remove filler words and fix punctuation."
     }
 
     private var microphonePicker: some View {
@@ -592,6 +637,7 @@ struct DictationView: View {
         }
         .labelsHidden()
         .frame(width: 260)
+        .help(microphones.first(where: { $0.id == displayedID })?.name ?? systemInputLabel)
         .accessibilityIdentifier("dictation-microphone")
     }
 

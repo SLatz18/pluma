@@ -9,6 +9,7 @@ extension PlumaTheme {
         static let width: CGFloat = 626
         static let height: CGFloat = 510
         static let accent = Color(red: 0.77, green: 0.75, blue: 1)
+        static let insetForeground = Color(red: 0.10, green: 0.11, blue: 0.16)
         static let background = LinearGradient(
             colors: [Color(red: 0.15, green: 0.16, blue: 0.22),
                      Color(red: 0.085, green: 0.09, blue: 0.13)],
@@ -71,6 +72,29 @@ struct CompactTabs: View {
         }
         .padding(4)
         .background(DS.Compact.inset, in: RoundedRectangle(cornerRadius: DS.Radius.card))
+    }
+}
+
+struct CompactSettingsHeader: View {
+    @Environment(\.appearsActive) private var appearsActive
+    let title: String
+    let identifier: String
+
+    var body: some View {
+        HStack {
+            Text(title)
+                .font(DS.Compact.title)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier(identifier)
+            Spacer()
+            Button("Done", action: MainNavigation.shared.closeSettings)
+                .keyboardShortcut(.cancelAction)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .tint(DS.Compact.accent)
+                .foregroundStyle(appearsActive ? DS.Compact.insetForeground : Color.primary)
+                .accessibilityIdentifier("close-compact-settings")
+        }
     }
 }
 

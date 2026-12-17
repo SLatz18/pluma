@@ -36,11 +36,10 @@ xcodebuild -project Pluma.xcodeproj -scheme Pluma -configuration Debug \
 
 - `App/PlumaApp.swift` — builds shared `SuggestionOverlayController` and
   injects it into all presenters. One overlay panel, owner-scoped hides.
-  Status presentations (`.status`) go to the notch HUD (`NotchHUDRenderer`, a
+  Status presentations (`.status`) default to Bottom center. Status notices
+  in Settings also offers the caret and the notch HUD (`NotchHUDRenderer`, a
   `NSGlassEffectView` capsule framed by `NotchGeometry` in
-  `DesignSystem/OverlayPresentation.swift`) unless Settings → General says
-  caret or a notch companion app is running; ghost text, the suggestion chip,
-  and the live transcript always stay at the caret. `NotchGeometry`,
+  `DesignSystem/OverlayPresentation.swift`). `NotchGeometry`,
   `StatusPlacement`, `OverlayPlacementPolicy`, `NotchHUDRenderer`, and the
   `NotchPlacementTests` case live inside existing files because they were
   written where `xcodegen` could not run — split them out and regenerate when
@@ -48,8 +47,10 @@ xcodebuild -project Pluma.xcodeproj -scheme Pluma -configuration Debug \
 - `DesignSystem/` — semantic tokens, feature definitions, shared surfaces,
   WHEN → THEN → RESULT flow, and overlay presentations (`DS.*`).
 - `Views/MainWindowView.swift` — the single window (`Window` scene, no
-  Settings scene). Compact uses the dark tab bar by default. The persistent
-  pluma.useClassicSidebar flag in General restores the split view. Both
+  Settings scene). Compact keeps all five tabs visible when the gear opens
+  Settings. Done, Escape and the active gear return to the last tool.
+  The persistent pluma.useClassicSidebar flag under Settings → Developer
+  restores the split view. Classic exposes it in General. Both
   use MainNavigation and the same controllers. Pages: Overview / Rewrite / Autocomplete / Dictation /
   Reader, then a Settings group (General / AI / Writing / Privacy, rendered by
   `SettingsPageView`) + Developer when unlocked. `MainNavigation.shared` is

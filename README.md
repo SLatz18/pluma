@@ -54,14 +54,23 @@ suggested words and shortcuts together in the bottom popup.
 
 Default hotkeys use Caps Lock chords (⇪E rewrite, ⇪R rewrite what I copied,
 ⇪Space dictate, ⇪D draft a reply, ⇪L read). Turn on
-**Use Caps Lock for shortcuts** in Settings → General, or keep using
+**Caps Lock shortcuts** in Settings → Keyboard, or keep using
 [Hyperkey](https://hyperkey.app), or record any ordinary shortcut in-app with
-**Change…**. Compact is the default window. Open the gear, press ⌘, or use
-the menu bar to reach Settings. **General → Use classic sidebar** switches
-to the original window immediately. Turning it off restores Compact.
-Both layouts share your settings, shortcuts, and recipes. Settings → AI is the unified control center for
-writing engines, dictation transcription and cleanup, Reader voices/models,
-data paths, and the one shared OpenAI Keychain credential.
+**Change…**.
+
+Compact is the default window. Click the gear, press **⌘,** or use the menu
+bar to open Settings in place. Click **Done**, press **Esc** or click the
+gear again to return to your last tool. You can also switch tabs directly.
+Your Reader draft stays in memory while you navigate.
+
+Choose engines on each tool's page. Autocomplete and Dictation share the
+same context and style controls. Click the engine on Overview for advanced
+model settings and the shared OpenAI credential.
+
+To restore the original layout, open **Settings → Developer**, turn on
+**Developer mode**, then enable **Use classic sidebar**. In Classic, turn off
+**General → Use classic sidebar** to return to Compact. Both layouts share
+your settings, shortcuts and recipes.
 
 ## Privacy in one screen
 
@@ -79,10 +88,10 @@ Full detail: [PRIVACY.md](PRIVACY.md).
 
 ## Developer mode
 
-Hidden behind a cheat code: with the pluma window focused, press
-**↑ ↑ ↓ ↓ ← → ← →**. A **Developer** page appears in Settings. Entering the
-code again removes it. There is also a plain switch in Settings → General for
-when the code slips your mind.
+Turn on **Developer mode** under **Settings → Developer** in Compact or
+**General** in Classic. You can also toggle it with **↑ ↑ ↓ ↓ ← → ← →**
+while the pluma window has focus. Select **Open diagnostics** in Compact
+or **Developer** in the classic sidebar.
 
 It holds the things worth having when a feature misbehaves in another app:
 
