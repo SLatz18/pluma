@@ -6,11 +6,39 @@ struct FocusedFieldSnapshot {
     let text: String
     let caretLocation: Int
     let caret: CaretGeometry?
+    var isRex = false
 
     var textBeforeCaret: String {
-        let nsText = text as NSString
-        guard caretLocation <= nsText.length else { return text }
-        return nsText.substring(to: caretLocation)
+        Self.prefix(in: text, selection: CFRange(location: caretLocation, length: 0), isRex: isRex) ?? ""
+    }
+
+    // Both observation and Tab revalidation must use the same coordinate
+    // system. Rex exposes its whole terminal as one AXTextArea. A redraw
+    // above the writer's prompt must never become model input or an edit.
+    static func prefix(in text: String, selection: CFRange, isRex: Bool) -> String? {
+        guard selection.length == 0, selection.location >= 0,
+              selection.location <= text.utf16.count else { return nil }
+        let prefix = (text as NSString).substring(to: selection.location)
+        guard isRex else { return prefix }
+
+        // Walk back only over indented continuations of the active prompt.
+        // For a shell or other TUI without that prompt use just the caret line.
+        func lastLine(in input: Substring) -> Substring {
+            guard let newline = input.lastIndex(where: \.isNewline) else { return input }
+            return input[input.index(after: newline)...]
+        }
+        let currentLine = lastLine(in: prefix[...])
+        var line = currentLine
+        while true {
+            if line.hasPrefix("› ") {
+                return String(prefix[line.dropFirst(2).startIndex...])
+            }
+            if line == "›" { return "" }
+            guard line.hasPrefix("  "), line.startIndex > prefix.startIndex else {
+                return String(currentLine)
+            }
+            line = lastLine(in: prefix[..<prefix.index(before: line.startIndex)])
+        }
     }
 
     var ghostEligibility: GhostTextEligibility {
@@ -24,6 +52,7 @@ final class FocusedFieldTracker {
 
     private var appObserver: AXObserver?
     private var observedPID: pid_t = 0
+    private var observingRex = false
     private var observedElement: AXUIElement?
     private var frontmostObserver: NSObjectProtocol?
     private var running = false
@@ -68,6 +97,11 @@ final class FocusedFieldTracker {
     }
 
     func reResolveFocus() {
+        guard running else { return }
+        guard observedPID == NSWorkspace.shared.frontmostApplication?.processIdentifier else {
+            attachToFrontmostApp()
+            return
+        }
         focusChanged()
     }
 
@@ -118,6 +152,7 @@ final class FocusedFieldTracker {
 
         appObserver = observer
         observedPID = app.processIdentifier
+        observingRex = app.bundleIdentifier == "com.superlogical.rex"
         focusChanged()
     }
 
@@ -132,6 +167,7 @@ final class FocusedFieldTracker {
         focusRetry?.cancel()
         appObserver = nil
         observedPID = 0
+        observingRex = false
         observedElement = nil
     }
 
@@ -281,8 +317,8 @@ final class FocusedFieldTracker {
             logRejection("selection not empty (\(selection.length) chars)")
             return nil
         }
-        guard selection.location > 0 else {
-            logRejection("caret at start")
+        guard selection.location > 0, selection.location <= text.utf16.count else {
+            logRejection("caret at start or outside text")
             return nil
         }
 
@@ -291,13 +327,14 @@ final class FocusedFieldTracker {
             element: element,
             text: text,
             caretLocation: selection.location,
-            caret: Self.caretGeometry(for: element, location: selection.location)
+            caret: Self.caretGeometry(for: element, location: selection.location),
+            isRex: observingRex
         )
     }
 
     // Reads the field's text up to the caret; used to re-sync state to field
     // truth after insertions instead of assuming what landed.
-    static func readPrefix(of element: AXUIElement) -> String? {
+    static func readPrefix(of element: AXUIElement, isRex: Bool) -> String? {
         var textValue: CFTypeRef?
         var rangeValue: CFTypeRef?
         guard
@@ -312,9 +349,7 @@ final class FocusedFieldTracker {
 
         var selection = CFRange()
         guard AXValueGetValue(rangeValue as! AXValue, .cfRange, &selection) else { return nil }
-        let nsText = text as NSString
-        guard selection.location <= nsText.length else { return nil }
-        return nsText.substring(to: selection.location)
+        return FocusedFieldSnapshot.prefix(in: text, selection: selection, isRex: isRex)
     }
 
     // Caret geometry from Chromium fields is unreliable — end-of-text carets

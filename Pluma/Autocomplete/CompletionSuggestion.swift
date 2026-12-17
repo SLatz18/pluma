@@ -89,6 +89,9 @@ struct CompletionSuggestion: Equatable, Sendable {
         }
 
         text = Self.strippingEcho(of: context, from: text)
+        if context.last?.isWhitespace == true {
+            text = String(text.drop(while: \.isWhitespace))
+        }
 
         text = Self.limitingWords(text, to: scope.wordLimit(tuning))
 
@@ -359,9 +362,10 @@ struct CompletionSuggestion: Equatable, Sendable {
         guard !typed.isEmpty else { return true }
         // A typed space at a word boundary consumes the boundary itself; the
         // suggestion (whose leading space the model may have stripped) lives on.
-        if typed == " ", !remaining.hasPrefix(" ") {
-            return true
-        }
+        // AX can coalesce the space and subsequent letters into one update.
+        let typed = typed.hasPrefix(" ") && !remaining.hasPrefix(" ")
+            ? String(typed.dropFirst()) : typed
+        guard !typed.isEmpty else { return !remaining.isEmpty }
         // Only the leading slice can possibly match, so fold just that much
         // instead of the whole (up to ~14-word) suggestion on every keystroke.
         let lowered = remaining.prefix(typed.count + 1).lowercased()

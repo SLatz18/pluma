@@ -215,7 +215,9 @@ final class AutocompleteCoordinator: ObservableObject {
     }
 
     private func stop() {
-        debounceTask?.cancel()
+        typingRefresh?.cancel()
+        typingRefresh = nil
+        cancelCompletion()
         appleSpellTask?.cancel()
         tracker.stop()
         dismissSuggestion()
@@ -241,11 +243,16 @@ final class AutocompleteCoordinator: ObservableObject {
         overlay.owner == nil || overlay.owner == .autocomplete
     }
 
+    private func cancelCompletion() {
+        debounceTask?.cancel()
+        completionInFlight = false
+    }
+
     private func invalidateField() {
         requestSequence += 1
         latestSnapshot = nil
         lastSnapshotPrefix = nil
-        debounceTask?.cancel()
+        cancelCompletion()
         acceptChain?.cancel()
         dismissSuggestion()
     }
@@ -260,6 +267,12 @@ final class AutocompleteCoordinator: ObservableObject {
             invalidateField()
             return
         }
+        updateField(snapshot)
+    }
+
+    // Also drives the request/response path in tests with synthetic fields,
+    // without enabling the global event tap or requiring Accessibility.
+    func updateField(_ snapshot: FocusedFieldSnapshot) {
         if let previous = latestSnapshot, !CFEqual(previous.element, snapshot.element) {
             invalidateField()
         }
@@ -271,10 +284,18 @@ final class AutocompleteCoordinator: ObservableObject {
         // trip per keystroke.
         ghostEligibility = snapshot.ghostEligibility
 
-        if activeSuggestion != nil {
-            handleTypedProgress(prefix: prefix)
-            lastSnapshotPrefix = prefix
-            return
+        if var suggestion = activeSuggestion {
+            if let previous = lastSnapshotPrefix,
+               let typed = Self.typedSuffix(requestPrefix: previous, currentPrefix: prefix),
+               suggestion.consumeTypedText(typed) {
+                lastSnapshotPrefix = prefix
+                activeSuggestion = suggestion
+                showOverlay(for: suggestion, at: snapshot.caret)
+                return
+            }
+            // A divergence (or typing through the entire offer) is itself
+            // the next edit. Let it schedule a fresh request immediately.
+            dismissSuggestion()
         }
 
         if let correction = activeCorrection {
@@ -315,7 +336,9 @@ final class AutocompleteCoordinator: ObservableObject {
     // comes next. Corrections always wear the chip — ghost text appends, and a
     // replace-in-place must not pose as grey continuation.
     private func presentSpellCorrectionIfNeeded(for snapshot: FocusedFieldSnapshot) -> Bool {
-        guard spellCorrectionEnabled else { return false }
+        // Rex exposes scrollback offsets, not stable absolute edit ranges.
+        // A prefix-relative correction could replace unrelated terminal text.
+        guard spellCorrectionEnabled, !snapshot.isRex else { return false }
         guard let candidate = spellCorrectionCandidate(for: snapshot.textBeforeCaret) else {
             appleSpellTask?.cancel()
             return false
@@ -337,7 +360,7 @@ final class AutocompleteCoordinator: ObservableObject {
                misspelled: candidate.word, range: candidate.range, replacement: learned
            ) {
             presentCorrection(offer, element: snapshot.element, caret: snapshot.caret)
-            DebugLog.log("spell memory hit: \(candidate.word) -> \(learned)")
+            DebugLog.log("spell memory hit")
             return true
         }
 
@@ -377,7 +400,7 @@ final class AutocompleteCoordinator: ObservableObject {
             return
         }
 
-        debounceTask?.cancel()
+        cancelCompletion()
         appleSpellTask?.cancel()
         // Drop any in-flight continuation; spelling and completion share the
         // Apple Intelligence gate, and the misspelling is more urgent.
@@ -418,7 +441,7 @@ final class AutocompleteCoordinator: ObservableObject {
         sequence: Int
     ) async {
         DebugLog.log(
-            "apple spell request: \(word) preceding=\(preceding.suffix(40).debugDescription)"
+            "apple spell request: wordLen=\(word.count) precedingLen=\(preceding.count)"
         )
         do {
             let replacement = try await AppleIntelligenceEngine.correctSpelling(
@@ -450,7 +473,7 @@ final class AutocompleteCoordinator: ObservableObject {
         } catch is CancellationError {
             DebugLog.log("apple spell cancelled", at: .quiet)
         } catch {
-            DebugLog.log("apple spell failed: \(error.localizedDescription)", at: .quiet)
+            DebugLog.log("apple spell failed: \(type(of: error))", at: .quiet)
             guard
                 sequence == requestSequence,
                 !Task.isCancelled,
@@ -469,7 +492,7 @@ final class AutocompleteCoordinator: ObservableObject {
         caret: CaretGeometry?
     ) {
         guard canOffer else { return }
-        debounceTask?.cancel()
+        cancelCompletion()
         appleSpellTask?.cancel()
         requestSequence += 1
         activeSuggestion = nil
@@ -481,13 +504,13 @@ final class AutocompleteCoordinator: ObservableObject {
         updateActivity()
         DebugLog.log(
             "spell correction (\(spellCorrectionEngine.rawValue)): "
-                + "\(offer.misspelled) -> \(offer.replacement)"
+                + "\(offer.misspelled.count) to \(offer.replacement.count) characters"
         )
     }
 
     private func scheduleCompletion(for snapshot: FocusedFieldSnapshot) {
         let prefix = snapshot.textBeforeCaret
-        debounceTask?.cancel()
+        cancelCompletion()
         appleSpellTask?.cancel()
         guard CompletionSuggestion.shouldTrigger(for: prefix, tuning: tuning) else {
             DebugLog.log("below trigger threshold", at: .verbose)
@@ -498,18 +521,20 @@ final class AutocompleteCoordinator: ObservableObject {
         let element = snapshot.element
         let caret = snapshot.caret
         let pause = Duration.milliseconds(tuning.debounceMilliseconds)
+        let isRex = snapshot.isRex
         debounceTask = Task { [weak self] in
             try? await Task.sleep(for: pause)
             guard !Task.isCancelled else { return }
             guard let self else { return }
             completionInFlight = true
-            await requestCompletion(prefix: prefix, element: element, caret: caret)
+            await requestCompletion(prefix: prefix, element: element, caret: caret, isRex: isRex)
+            // A canceled task can unwind after a new field started its own request.
+            guard !Task.isCancelled else { return }
             completionInFlight = false
 
             // If the writer out-typed or diverged from that answer, start one
             // fresh request from the newest field truth after the usual pause.
             guard
-                !Task.isCancelled,
                 activeSuggestion == nil,
                 activeCorrection == nil,
                 let latestSnapshot,
@@ -519,37 +544,11 @@ final class AutocompleteCoordinator: ObservableObject {
         }
     }
 
-    private func handleTypedProgress(prefix: String) {
-        guard var suggestion = activeSuggestion else { return }
-
-        if prefix.isEmpty || lastSnapshotPrefix == nil {
-            dismissSuggestion()
-            return
-        }
-
-        let previous = (lastSnapshotPrefix ?? "") as NSString
-        let current = prefix as NSString
-        guard
-            current.length >= previous.length,
-            current.hasPrefix(previous as String)
-        else {
-            dismissSuggestion()
-            return
-        }
-
-        let typed = current.substring(from: previous.length)
-        if suggestion.consumeTypedText(typed) {
-            activeSuggestion = suggestion
-            showOverlay(for: suggestion)
-        } else {
-            dismissSuggestion()
-        }
-    }
-
     private func requestCompletion(
         prefix: String,
         element: AXUIElement,
-        caret: CaretGeometry?
+        caret: CaretGeometry?,
+        isRex: Bool
     ) async {
         requestSequence += 1
         let sequence = requestSequence
@@ -564,7 +563,8 @@ final class AutocompleteCoordinator: ObservableObject {
         // per focused window so the AX walk is not repaid on every pause.
         var surrounding: String?
         var conversation: String?
-        if screenContextEnabled {
+        // Never reintroduce terminal output through an AX walk or OCR.
+        if screenContextEnabled, !isRex {
             if conversationContextEnabled,
                let captured = await ConversationContextProvider.cachedCapture() {
                 conversation = captured.text
@@ -576,6 +576,7 @@ final class AutocompleteCoordinator: ObservableObject {
                 DebugLog.log("screen context: \(surrounding?.count ?? 0) chars")
             }
         }
+        guard canOffer, sequence == requestSequence, !Task.isCancelled else { return }
         let memoryDigest = memoryEnabled ? memory.digest() : nil
         let styleProfile = StyleProfileStore.shared.isEmpty ? nil : StyleProfileStore.shared.text
 
@@ -610,8 +611,8 @@ final class AutocompleteCoordinator: ObservableObject {
             )
             var suggestion = normalizedSuggestion(raw: raw, context: context, scope: scope)
             DebugLog.log(
-                "raw \(raw.debugDescription) tail \(context.suffix(40).debugDescription) "
-                    + "scope \(scope) -> \(suggestion.remaining.debugDescription)",
+                "completion rawLen=\(raw.count) contextLen=\(context.count) "
+                    + "scope \(scope) remainingLen=\(suggestion.remaining.count)",
                 at: .verbose
             )
 
@@ -659,7 +660,7 @@ final class AutocompleteCoordinator: ObservableObject {
             updateActivity()
         } catch {
             // Completion failures stay silent: autocomplete must never interrupt typing.
-            DebugLog.log("request failed: \(error.localizedDescription)", at: .quiet)
+            DebugLog.log("request failed: \(type(of: error))", at: .quiet)
         }
     }
 
@@ -1037,14 +1038,18 @@ final class AutocompleteCoordinator: ObservableObject {
     }
 
     private func acceptSuggestion(wholeSuggestion: Bool) async {
+        // The Tab event can precede AX's edit notification, particularly in
+        // terminals. Refuse a stale offer even when the field still has focus.
         guard overlay.owner == .autocomplete, let target = activeElement,
-              let focused = AXFocus.focusedElement(), CFEqual(target, focused),
-              !AXFocus.isSecureTextField(target) else {
+              AXFocus.stillFocused(target), let snapshot = latestSnapshot,
+              CFEqual(snapshot.element, target), let prefix = lastSnapshotPrefix,
+              FocusedFieldTracker.readPrefix(of: target, isRex: snapshot.isRex) == prefix else {
             invalidateField()
             return
         }
         let sequence = requestSequence
         if let correction = activeCorrection {
+            guard !snapshot.isRex else { return }
             await acceptCorrection(correction)
             return
         }
@@ -1063,22 +1068,31 @@ final class AutocompleteCoordinator: ObservableObject {
         // FoundationModels strips leading spaces, so word-boundary spacing is
         // computed mechanically: a space is inserted only where the prefix
         // provably ends with a complete word.
-        let boundary = boundaryPrefix(prefix: lastSnapshotPrefix ?? "", accepted: accepted)
-        guard await AXTextInsertion.insert(boundary + accepted, into: element) else {
+        let boundary = boundaryPrefix(prefix: prefix, accepted: accepted)
+        guard await AXTextInsertion.insert(
+            boundary + accepted, into: element,
+            selectionMatches: {
+                FocusedFieldTracker.readPrefix(of: element, isRex: snapshot.isRex) == prefix
+            }
+        ) else {
             dismissSuggestion()
             return
         }
         guard sequence == requestSequence, overlay.owner == .autocomplete else { return }
+        guard AXFocus.stillFocused(element) else {
+            invalidateField()
+            return
+        }
         acceptedFromCurrentSuggestion += boundary + accepted
 
         // Chromium fields normalize whitespace on insert; re-sync the baseline
         // to the field's actual text rather than assuming what landed,
         // otherwise the next snapshot mismatches and the suggestion regenerates.
-        if let refreshed = FocusedFieldTracker.readPrefix(of: element) {
-            lastSnapshotPrefix = refreshed
-        } else {
-            lastSnapshotPrefix = (lastSnapshotPrefix ?? "") + accepted
-        }
+        let refreshed = FocusedFieldTracker.readPrefix(of: element, isRex: snapshot.isRex)
+        // A paste fallback posts asynchronous events. If AX still sees the
+        // pre-paste value, avoid consuming our own edit as new typing.
+        lastSnapshotPrefix = (refreshed == nil || refreshed == prefix)
+            ? prefix + boundary + accepted : refreshed
 
         if suggestion.isEmpty {
             let element = activeElement
@@ -1088,7 +1102,7 @@ final class AutocompleteCoordinator: ObservableObject {
             }
             dismissSuggestion()
             if let element {
-                scheduleContinuationRequest(element: element)
+                scheduleContinuationRequest(element: element, isRex: snapshot.isRex)
             }
         } else {
             activeSuggestion = suggestion
@@ -1105,18 +1119,26 @@ final class AutocompleteCoordinator: ObservableObject {
         isAcceptingSuggestion = true
         defer { isAcceptingSuggestion = false }
 
+        let sequence = requestSequence
         let range = CFRange(location: offer.wordLocation, length: offer.wordLength)
-        guard await AXTextInsertion.replace(range: range, with: offer.replacement, in: element) else {
+        guard await AXTextInsertion.replace(
+            range: range, with: offer.replacement, in: element, expectedSelection: offer.misspelled
+        ) else {
             dismissSuggestion()
             return
         }
 
+        guard sequence == requestSequence, overlay.owner == .autocomplete else { return }
+        guard AXFocus.stillFocused(element) else {
+            invalidateField()
+            return
+        }
         if spellMemoryEnabled {
             spellMemory.record(misspelling: offer.misspelled, replacement: offer.replacement)
             spellMemoryEntryCount = spellMemory.count
         }
 
-        if let refreshed = FocusedFieldTracker.readPrefix(of: element) {
+        if let refreshed = FocusedFieldTracker.readPrefix(of: element, isRex: false) {
             lastSnapshotPrefix = refreshed
         }
         dismissSuggestion()
@@ -1124,17 +1146,17 @@ final class AutocompleteCoordinator: ObservableObject {
 
     // Tabbing through a whole suggestion means the writer wants more; fetch
     // the next continuation without waiting for fresh keystrokes.
-    private func scheduleContinuationRequest(element: AXUIElement) {
+    private func scheduleContinuationRequest(element: AXUIElement, isRex: Bool) {
         guard let prefix = lastSnapshotPrefix,
-              CompletionSuggestion.shouldTrigger(for: prefix)
+              CompletionSuggestion.shouldTrigger(for: prefix, tuning: tuning)
         else { return }
 
         DebugLog.log("suggestion exhausted; continuing")
-        debounceTask?.cancel()
+        cancelCompletion()
         debounceTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(450))
             guard !Task.isCancelled else { return }
-            await self?.requestCompletion(prefix: prefix, element: element, caret: nil)
+            await self?.requestCompletion(prefix: prefix, element: element, caret: nil, isRex: isRex)
         }
     }
 
@@ -1152,6 +1174,9 @@ final class AutocompleteCoordinator: ObservableObject {
                 options: .defaultTap,
                 eventsOfInterest: mask,
                 callback: { _, type, event, refcon -> Unmanaged<CGEvent>? in
+                    if type == .keyDown, SyntheticEventMarker.isPlumaEvent(event) {
+                        return Unmanaged.passUnretained(event)
+                    }
                     guard let refcon else { return Unmanaged.passUnretained(event) }
                     let coordinator = Unmanaged<AutocompleteCoordinator>
                         .fromOpaque(refcon)
@@ -1216,20 +1241,21 @@ final class AutocompleteCoordinator: ObservableObject {
         }
     }
 
-    private static let tabKeyCode: Int64 = 48
-    private static let escapeKeyCode: Int64 = 53
+    nonisolated private static let tabKeyCode: Int64 = 48
+    nonisolated private static let escapeKeyCode: Int64 = 53
 
-    private var lastTypingRefresh = ContinuousClock.Instant.now
+    private var typingRefresh: Task<Void, Never>?
 
-    // Apps that don't emit AX value-changed notifications (most Electron
-    // editors) still reach us through key events; use them as a throttled
-    // typing signal so suggestions work there too.
-    private func noteKeystroke() {
-        guard isEnabled else { return }
-        let now = ContinuousClock.Instant.now
-        guard now - lastTypingRefresh > .milliseconds(250) else { return }
-        lastTypingRefresh = now
-        tracker.reResolveFocus()
+    // The event tap runs before the editor gets the key. Editors without AX
+    // notifications need a trailing read after their value has actually changed.
+    // Keep AX requests off the synchronous keyboard callback.
+    func noteKeystroke(_ readField: @escaping @MainActor () -> Void) {
+        typingRefresh?.cancel()
+        typingRefresh = Task {
+            try? await Task.sleep(for: .milliseconds(100))
+            guard !Task.isCancelled else { return }
+            readField()
+        }
     }
 
     // Returns true when the key event was consumed and must not reach the app.
@@ -1238,29 +1264,32 @@ final class AutocompleteCoordinator: ObservableObject {
         isShiftPressed: Bool,
         hasOtherModifiers: Bool
     ) -> Bool {
-        noteKeystroke()
+        guard isEnabled else { return false }
+        noteKeystroke { [weak tracker] in tracker?.reResolveFocus() }
 
-        guard isEnabled, overlay.owner == .autocomplete, activeSuggestion != nil || activeCorrection != nil else {
+        guard overlay.owner == .autocomplete, activeSuggestion != nil || activeCorrection != nil else {
             return false
         }
 
-        if keyCode == Self.escapeKeyCode {
-            dismissSuggestion()
-            return true
-        }
-
-        guard keyCode == Self.tabKeyCode else {
-            return false
-        }
-
-        if isShiftPressed {
-            enqueueAccept(wholeSuggestion: true)
-        } else if !hasOtherModifiers {
-            enqueueAccept(wholeSuggestion: false)
-        } else {
-            return false
+        switch Self.offerAction(keyCode: keyCode, isShiftPressed: isShiftPressed,
+                                hasOtherModifiers: hasOtherModifiers) {
+        case .dismiss: dismissSuggestion()
+        case .acceptWord: enqueueAccept(wholeSuggestion: false)
+        case .acceptAll: enqueueAccept(wholeSuggestion: true)
+        case nil: return false
         }
         return true
+    }
+
+    enum OfferAction { case dismiss, acceptWord, acceptAll }
+
+    nonisolated static func offerAction(
+        keyCode: Int64, isShiftPressed: Bool, hasOtherModifiers: Bool
+    ) -> OfferAction? {
+        guard !hasOtherModifiers else { return nil }
+        if keyCode == escapeKeyCode, !isShiftPressed { return .dismiss }
+        guard keyCode == tabKeyCode else { return nil }
+        return isShiftPressed ? .acceptAll : .acceptWord
     }
 
     // Accepts are serialized: concurrent paste cycles would interleave

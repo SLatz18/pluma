@@ -20,6 +20,17 @@ final class CompletionSuggestionTests: XCTestCase {
         XCTAssertEqual(suggestion.remaining, " were")
     }
 
+    func testTypedBoundaryAndNextLettersCanArriveTogether() {
+        var suggestion = CompletionSuggestion(rawOutput: "numbers tomorrow")
+        XCTAssertTrue(suggestion.consumeTypedText(" nu"))
+        XCTAssertEqual(suggestion.remaining, "mbers tomorrow")
+    }
+
+    func testWordBoundaryIsNotRepeatedWhenTheFieldAlreadyHasIt() {
+        var suggestion = CompletionSuggestion(rawOutput: " numbers tomorrow", context: "Please check the ")
+        XCTAssertEqual(suggestion.acceptNextWord(), "numbers ")
+    }
+
     func testWhitespaceOnlyOutputIsEmpty() {
         XCTAssertTrue(CompletionSuggestion(rawOutput: "   ").isEmpty)
     }
