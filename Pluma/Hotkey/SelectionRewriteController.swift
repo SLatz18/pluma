@@ -102,7 +102,7 @@ final class SelectionRewriteController: ObservableObject {
             flash(systemImage: "text.cursor", message: "Select some text first")
             return
         }
-        let originalRange = Self.selectedRange(of: element, expectedText: selectedText)
+        let originalRange = AXTextInsertion.selectedRange(of: element, expectedText: selectedText)
 
         let chain = Preferences.chain(from: defaults)
         guard !chain.isEmpty else {
@@ -134,7 +134,7 @@ final class SelectionRewriteController: ObservableObject {
                     overlay.show(
                         .status(
                             systemImage: "sparkles",
-                            message: "Rewriting \(step) of \(of) — \(intent.title)…",
+                            message: "Rewriting \(step) of \(of) · \(intent.title)…",
                             tone: .accent,
                             anchor: anchor
                         ),
@@ -142,13 +142,19 @@ final class SelectionRewriteController: ObservableObject {
                     )
                 }
             )
-            guard AXFocus.stillFocused(element), AXFocus.selectedText(of: element) == selectedText,
-                  originalRange == nil || Self.selectedRange(of: element, expectedText: selectedText)?.location == originalRange?.location
-            else {
+            try Task.checkCancellation()
+            func selectionMatches() -> Bool {
+                AXTextInsertion.matchesSelection(in: element, text: selectedText, range: originalRange)
+            }
+            guard AXFocus.stillFocused(element), selectionMatches() else {
                 flash(systemImage: "text.cursor", message: "Selection changed. Select the text again.")
                 return
             }
-            if await AXTextInsertion.insert(output, into: element) {
+            guard output != selectedText else {
+                flash(systemImage: "checkmark.circle", message: "Looks good already", tone: .neutral)
+                return
+            }
+            if await AXTextInsertion.insert(output, into: element, selectionMatches: selectionMatches) {
                 DebugLog.log("rewrite inserted OK")
                 overlay.hide(from: .rewrite)
                 feedback.showResult(
@@ -204,21 +210,6 @@ final class SelectionRewriteController: ObservableObject {
         overlay.flashAtMouse(systemImage: systemImage, message: message, tone: tone, from: .rewrite)
     }
 
-    private static func selectedRange(of element: AXUIElement, expectedText: String) -> CFRange? {
-        var rangeValue: CFTypeRef?
-        guard
-            AXUIElementCopyAttributeValue(
-                element, kAXSelectedTextRangeAttribute as CFString, &rangeValue
-            ) == .success,
-            let rangeValue,
-            CFGetTypeID(rangeValue) == AXValueGetTypeID()
-        else { return nil }
-
-        var range = CFRange()
-        guard AXValueGetValue(rangeValue as! AXValue, .cfRange, &range) else { return nil }
-        guard range.length == (expectedText as NSString).length else { return nil }
-        return range
-    }
     // Just below the start of the selection, so the progress chip never covers
     // the text being rewritten.
     private static func selectionAnchor(of element: AXUIElement) -> CGPoint? {

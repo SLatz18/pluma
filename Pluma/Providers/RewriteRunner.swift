@@ -32,8 +32,8 @@ enum RewriteRunner {
         )
     }
 
-    // Progress-free chain for callers that can't touch the main actor — the
-    // macOS Services handler blocks its thread on a semaphore while it waits.
+    // Progress-free chain for the playground. The blocking macOS Service
+    // runs runProvider directly to avoid the main-actor request spy.
     static func rewriteChain(
         provider: RewriteProviderChoice,
         steps: [RewriteIntent],
@@ -41,11 +41,14 @@ enum RewriteRunner {
         ollamaModel: String
     ) async throws -> String {
         guard !steps.isEmpty else { throw RewriteEngineError.emptyChain }
-        var output = text
+        guard let source = TextEnvelope(text) else { throw RewriteEngineError.emptySelection }
+        var output = source.body
         for intent in steps {
+            try Task.checkCancellation()
             output = try await rewrite(provider: provider, intent: intent, text: output, ollamaModel: ollamaModel)
         }
-        return output
+        try Task.checkCancellation()
+        return try source.replacingBody(with: output)
     }
 
     // A pipeline of recipes run in order, each step's output feeding the next.
@@ -65,8 +68,12 @@ enum RewriteRunner {
         let run = stepRunner ?? { intent, input in
             try await rewrite(provider: provider, intent: intent, text: input, ollamaModel: ollamaModel)
         }
-        var output = text
+        // Keep indentation and trailing separators out of every model request.
+        // Restore them once, after the last step succeeds.
+        guard let source = TextEnvelope(text) else { throw RewriteEngineError.emptySelection }
+        var output = source.body
         for (index, intent) in steps.enumerated() {
+            try Task.checkCancellation()
             let step = index + 1
             onProgress?(.starting(step: step, of: steps.count, intent: intent))
             try Task.checkCancellation()
@@ -74,7 +81,7 @@ enum RewriteRunner {
             try Task.checkCancellation()
             onProgress?(.stepFinished(step: step, of: steps.count, output: output))
         }
-        return output
+        return try source.replacingBody(with: output)
     }
 
     static func rewrite(
@@ -163,11 +170,15 @@ enum RewriteRunner {
         // Chat-tuned models wrap an edit in commentary even when the prompt
         // forbids it, so parse defensively before this reaches the writer's
         // document (issue #39).
-        let cleaned = RewriteOutputSanitizer.sanitize(output)
+        let cleaned = RewriteOutputSanitizer.sanitize(output, original: original)
+        let content = RewriteOutputSanitizer.strippingWrappingQuotes(cleaned)
+        if let original, content == "<unchanged/>" {
+            return original
+        }
         guard !cleaned.isEmpty else {
             throw RewriteEngineError.invalidResponse
         }
-        if isRefusal(cleaned), !isRefusal(original ?? "") {
+        if isRefusal(content), !isRefusal(RewriteOutputSanitizer.strippingWrappingQuotes(original ?? "")) {
             throw RewriteEngineError.modelUnavailable("The model declined this edit. Try a different selection.")
         }
         return cleaned

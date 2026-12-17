@@ -161,6 +161,24 @@ final class StackedChainRequestTests: XCTestCase {
         XCTAssertEqual(attempts, 5)
     }
 
+    func testPlaygroundExposesOnlyTheFinishedPipeline() async {
+        let model = await readyModel()
+        model.inputText = "\tOriginal\n"
+        model.toggleInChain(.shorten)
+        XCTAssertEqual(model.chain.count, 2)
+        var calls = 0
+        spy.onRewrite = {
+            calls += 1
+            XCTAssertTrue(model.isRewriting)
+            XCTAssertTrue(model.outputText.isEmpty, "A partial rewrite cannot be copied or reused")
+            model.useOutputAsInput()
+        }
+        await model.rewrite()
+        XCTAssertEqual(calls, 2)
+        XCTAssertEqual(model.inputText, "\tOriginal\n")
+        XCTAssertEqual(model.outputText, "\tspy rewrite\n")
+    }
+
     func testChangedInputRejectsLateProgressAndResult() async {
         let model = await readyModel()
         spy.onRewrite = { model.inputText = "new draft" }

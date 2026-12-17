@@ -9,21 +9,61 @@ enum AXTextInsertion {
         case unavailable
     }
 
-    static func insert(_ text: String, into element: AXUIElement) async -> Bool {
+    static func insert(
+        _ text: String, into element: AXUIElement,
+        selectionMatches: () -> Bool = { true }
+    ) async -> Bool {
         let wrote = AXUIElementSetAttributeValue(
             element, kAXSelectedTextAttribute as CFString, text as CFString
         ) == .success
 
+        return await finishInsertion(
+            wrote: wrote,
+            confirm: { await confirmInsertion(of: text, into: element) },
+            stillFocused: { AXFocus.stillFocused(element) },
+            selectionMatches: selectionMatches,
+            pasteFallback: { paste(text) }
+        )
+    }
+
+    static func finishInsertion(
+        wrote: Bool, confirm: () async -> Bool, stillFocused: () -> Bool,
+        selectionMatches: () -> Bool, pasteFallback: () -> Bool
+    ) async -> Bool {
         // Chromium web fields report success on AX writes they silently
         // ignore, so a "successful" write still needs verification.
-        if wrote, await confirmInsertion(of: text, into: element) {
+        if wrote, await confirm() {
             return true
         }
+        // The writer can select different text in the same field during
+        // verification. Revalidate the selection before synthesizing a paste.
+        guard !Task.isCancelled, stillFocused(), selectionMatches() else { return false }
         if wrote {
             DebugLog.log("direct AX write had no effect; falling back to paste")
         }
-        guard !Task.isCancelled, AXFocus.stillFocused(element) else { return false }
-        return paste(text)
+        return pasteFallback()
+    }
+
+    static func matchesSelection(in element: AXUIElement, text: String, range: CFRange?) -> Bool {
+        guard AXFocus.selectedText(of: element) == text else { return false }
+        guard let range else { return true }
+        return selectedRange(of: element, expectedText: text)?.location == range.location
+    }
+
+    static func selectedRange(of element: AXUIElement, expectedText: String) -> CFRange? {
+        var rangeValue: CFTypeRef?
+        guard
+            AXUIElementCopyAttributeValue(
+                element, kAXSelectedTextRangeAttribute as CFString, &rangeValue
+            ) == .success,
+            let rangeValue,
+            CFGetTypeID(rangeValue) == AXValueGetTypeID()
+        else { return nil }
+
+        var range = CFRange()
+        guard AXValueGetValue(rangeValue as! AXValue, .cfRange, &range) else { return nil }
+        guard range.location >= 0, range.length == (expectedText as NSString).length else { return nil }
+        return range
     }
 
     // Selects an absolute UTF-16 range, then writes through the same path as a
@@ -31,7 +71,8 @@ enum AXTextInsertion {
     static func replace(
         range: CFRange,
         with text: String,
-        in element: AXUIElement
+        in element: AXUIElement,
+        expectedSelection: String? = nil
     ) async -> Bool {
         var mutableRange = range
         guard let axRange = AXValueCreate(.cfRange, &mutableRange) else { return false }
@@ -43,7 +84,12 @@ enum AXTextInsertion {
             DebugLog.log("failed to select range for replace", at: .quiet)
             return false
         }
-        return await insert(text, into: element)
+        guard let expectedSelection else { return await insert(text, into: element) }
+        func selectionMatches() -> Bool {
+            matchesSelection(in: element, text: expectedSelection, range: range)
+        }
+        guard AXFocus.stillFocused(element), selectionMatches() else { return false }
+        return await insert(text, into: element, selectionMatches: selectionMatches)
     }
 
     /// Undo must not overwrite edits made after pluma's rewrite. Read the
@@ -55,6 +101,7 @@ enum AXTextInsertion {
         with replacement: String,
         in element: AXUIElement
     ) async -> GuardedReplacementResult {
+        guard !Task.isCancelled, AXFocus.stillFocused(element) else { return .unavailable }
         var valueRef: CFTypeRef?
         guard
             AXUIElementCopyAttributeValue(
@@ -66,7 +113,7 @@ enum AXTextInsertion {
         guard currentText(in: value, range: range) == expectedText else {
             return .contentChanged
         }
-        return await replace(range: range, with: replacement, in: element)
+        return await replace(range: range, with: replacement, in: element, expectedSelection: expectedText)
             ? .replaced : .unavailable
     }
 

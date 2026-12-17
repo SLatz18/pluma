@@ -121,6 +121,101 @@ final class ClipboardFallbackTests: XCTestCase {
         XCTAssertTrue(conflict?.contains("Draft a Reply") == true)
     }
 
+    @MainActor
+    func testCancelledRewriteLeavesClipboardAlone() async {
+        let (defaults, suiteName) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let controller = ClipboardRewriteController(defaults: defaults)
+        let board = makePasteboard(containing: "Original")
+        defer { board.releaseGlobally() }
+        let started = board.changeCount
+        let write = Task { @MainActor in
+            _ = controller.commitRewrite("Cancelled", replacing: "Original", expectedChangeCount: started, on: board)
+        }
+        write.cancel()
+        await write.value
+        XCTAssertEqual(board.changeCount, started)
+        XCTAssertEqual(board.string(forType: .string), "Original")
+    }
+
+    @MainActor
+    func testDismissReleasesUndoPayload() {
+        final class Payload {}
+        let feedback = RewriteFeedbackController()
+        weak var retained: Payload?
+        do {
+            let payload = Payload()
+            retained = payload
+            feedback.showResult(
+                original: "Original", revised: "Revised", pipeline: "Improve",
+                destination: "Ready to paste", pasteHint: true,
+                onUndo: { [payload] in
+                    _ = payload
+                    return .restored
+                },
+                showPanel: { _ in }
+            )
+        }
+        XCTAssertNotNil(retained)
+        feedback.dismiss()
+        XCTAssertNil(retained)
+    }
+
+    @MainActor
+    func testLateRewriteNeverOverwritesANewerCopy() {
+        let (defaults, suiteName) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let controller = ClipboardRewriteController(defaults: defaults)
+        let board = makePasteboard(containing: "Original")
+        defer { board.releaseGlobally() }
+        let started = board.changeCount
+        PasteboardAccess.writeString("New copy", to: board)
+        guard case .changed = controller.commitRewrite(
+            "Late edit", replacing: "Original", expectedChangeCount: started, on: board
+        ) else { return XCTFail("A newer copy should cancel the rewrite") }
+        XCTAssertEqual(board.string(forType: .string), "New copy")
+    }
+
+    @MainActor
+    func testFreshCopyOfSameWordsIsEligibleAndCannotBeUndoneByPreviousRun() {
+        let (defaults, suiteName) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let controller = ClipboardRewriteController(defaults: defaults)
+        let board = makePasteboard(containing: "Original")
+        defer { board.releaseGlobally() }
+        guard case .written(let change) = controller.commitRewrite(
+            "Revised", replacing: "Original", expectedChangeCount: board.changeCount, on: board
+        ) else { return XCTFail("Expected a successful rewrite") }
+        XCTAssertTrue(controller.isLastWrite(on: board))
+        PasteboardAccess.writeString("Revised", to: board)
+        XCTAssertFalse(controller.isLastWrite(on: board))
+        XCTAssertEqual(controller.undo(change, on: board), .contentChanged)
+        XCTAssertEqual(board.string(forType: .string), "Revised")
+    }
+
+    @MainActor
+    func testUndoRestoresAllClipboardRepresentations() {
+        let (defaults, suiteName) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let controller = ClipboardRewriteController(defaults: defaults)
+        let board = makePasteboard()
+        defer { board.releaseGlobally() }
+        let item = NSPasteboardItem()
+        let rich = Data("{\\rtf1 Original}".utf8)
+        XCTAssertTrue(item.setString("Original", forType: .string))
+        XCTAssertTrue(item.setData(rich, forType: .rtf))
+        XCTAssertTrue(board.writeObjects([item]))
+        guard case .written(let change) = controller.commitRewrite(
+            "Revised", replacing: "Original", expectedChangeCount: board.changeCount, on: board
+        ) else { return XCTFail("Expected a successful rewrite") }
+        XCTAssertEqual(board.string(forType: .string), "Revised")
+        XCTAssertEqual(controller.undo(change, on: board), .restored)
+        XCTAssertEqual(board.string(forType: .string), "Original")
+        XCTAssertEqual(board.data(forType: .rtf), rich)
+        XCTAssertFalse(controller.isLastWrite(on: board), "Undo should allow another recipe immediately")
+        XCTAssertEqual(controller.undo(change, on: board), .contentChanged)
+    }
+
     // MARK: - Safe Undo
 
     func testClipboardUndoAllowsAnUnchangedPasteboard() {

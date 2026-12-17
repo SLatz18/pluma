@@ -33,7 +33,7 @@ final class RewriteViewModel: ObservableObject {
             }
         }
     }
-    @Published var outputText = ""
+    @Published private(set) var outputText = ""
     @Published var ollamaModel: String {
         didSet {
             if ollamaModel != oldValue {
@@ -229,22 +229,17 @@ final class RewriteViewModel: ObservableObject {
     }
 
     func rewrite() async {
-        guard canRewrite, let source = TextEnvelope(inputText) else { return }
+        guard canRewrite else { return }
+        let source = inputText
         invalidateRewrite()
         let id = rewriteID
         isRewriting = true
-        let task = Task { [weak self, provider, chain, ollamaModel] in
-            try Task.checkCancellation()
-            let result = try await RewriteRunner.rewriteChain(
-                provider: provider, steps: chain, text: source.body, ollamaModel: ollamaModel,
-                onProgress: { progress in
-                    guard let self, self.rewriteID == id, !Task.isCancelled else { return }
-                    if case .stepFinished(_, _, let output) = progress {
-                        self.outputText = output
-                    }
-                }
+        // Publishing an intermediate step would enable Copy and Use as
+        // Original while the rest of the pipeline can still fail.
+        let task = Task { [provider, chain, ollamaModel] in
+            try await RewriteRunner.rewriteChain(
+                provider: provider, steps: chain, text: source, ollamaModel: ollamaModel
             )
-            return try source.replacingBody(with: result)
         }
         activeTask = task
         let result = await withTaskCancellationHandler {

@@ -224,6 +224,7 @@ private final class RewriteFeedbackView: NSVisualEffectView {
 final class RewriteFeedbackController {
     private let panel = RewriteFeedbackPanel()
     private var dismissTask: Task<Void, Never>?
+    private var undoAction: (id: UUID, run: @MainActor () async -> RewriteUndoResult)?
 
     func showResult(
         original: String,
@@ -231,24 +232,35 @@ final class RewriteFeedbackController {
         pipeline: String,
         destination: String,
         pasteHint: Bool,
-        onUndo: @escaping @MainActor () async -> RewriteUndoResult
+        onUndo: @escaping @MainActor () async -> RewriteUndoResult,
+        showPanel: (NSPanel) -> Void = { $0.orderFrontRegardless() }
     ) {
         dismissTask?.cancel()
+        // AppKit can retain a dismissed view. Give the card a reference to
+        // this action by ID so its Undo cannot outlive or target another edit.
+        let id = UUID()
+        undoAction = (id, onUndo)
         let view = RewriteFeedbackView(
             original: original,
             revised: revised,
             pipeline: pipeline,
             destination: destination,
             pasteHint: pasteHint,
-            onUndo: onUndo,
-            onDismiss: { [weak self] in self?.dismiss() }
+            onUndo: { [weak self] in
+                guard let action = self?.undoAction, action.id == id else { return .unavailable }
+                return await action.run()
+            },
+            onDismiss: { [weak self] in
+                guard self?.undoAction?.id == id else { return }
+                self?.dismiss()
+            }
         )
         panel.contentView = view
         view.layoutSubtreeIfNeeded()
         let size = view.fittingSize
         panel.setContentSize(size)
         positionTopRight()
-        panel.orderFrontRegardless()
+        showPanel(panel)
 
         dismissTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(10))
@@ -260,7 +272,9 @@ final class RewriteFeedbackController {
     func dismiss() {
         dismissTask?.cancel()
         dismissTask = nil
+        undoAction = nil
         panel.orderOut(nil)
+        panel.contentView = nil
     }
 
     private func positionTopRight() {
