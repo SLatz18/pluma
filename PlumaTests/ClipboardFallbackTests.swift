@@ -321,6 +321,95 @@ final class ClipboardFallbackTests: XCTestCase {
     }
 
     @MainActor
+    func testRexDragAndCapsVUseTheAutoCopyWithNoCaretGeometry() throws {
+        let board = makePasteboard(containing: "old")
+        defer { board.releaseGlobally() }
+        let field = AXUIElementCreateSystemWide()
+        let tracker = RexDragTracker()
+        func send(_ event: CGEvent?) throws {
+            let input = try XCTUnwrap(event.flatMap { NSEvent(cgEvent: $0) })
+            tracker.handle(input, shortcut: 9, on: board, terminal: { field })
+        }
+        for (start, end) in [(50.0, 210.0), (210.0, 50.0)] {
+            for (type, x) in [(CGEventType.leftMouseDown, start), (.leftMouseDragged, 130), (.leftMouseUp, end)] {
+                if type == .leftMouseUp {
+                    board.clearContents()
+                    board.setString("test of rex pulling ", forType: .string)
+                }
+                try send(CGEvent(mouseEventSource: nil, mouseType: type,
+                                 mouseCursorPosition: CGPoint(x: x, y: 100), mouseButton: .left))
+            }
+            let v = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: 9, keyDown: true))
+            v.flags = [.maskCommand, .maskControl, .maskAlternate]
+            try send(v)
+            let version = board.changeCount
+            XCTAssertNil(tracker.selectedText(in: AXUIElementCreateApplication(99), on: board, focused: { _ in true }))
+            XCTAssertNil(tracker.selectedText(in: field, on: board, focused: { _ in false }))
+            XCTAssertEqual(tracker.selectedText(in: field, on: board, focused: { _ in true }), "test of rex pulling ")
+            XCTAssertEqual(board.changeCount, version)
+            v.flags = []
+            try send(v)
+            XCTAssertNil(tracker.selectedText(in: field, on: board, focused: { _ in true }))
+        }
+    }
+
+    @MainActor
+    func testRexAlreadyCopiedTheDragBeforeRewriteAndCannotCopyAgain() {
+        let board = makePasteboard(containing: "prior clipboard")
+        defer { board.releaseGlobally() }
+        let before = board.changeCount
+        let selected = "test of rex pulling "
+        XCTAssertEqual(selected.count, 20)
+        board.clearContents()
+        board.setString(selected, forType: .string)
+        let copied = board.changeCount
+        // An empty AX selection, unusable caret geometry and disabled Copy
+        // must still respect the copy Rex made when the mouse went up.
+        let gesture = RexCopyOnSelect(before: before)
+        gesture.observe(copied)
+        let received = gesture.read(on: board, isCurrent: { true })
+        XCTAssertEqual(received, selected)
+        XCTAssertGreaterThan(copied, before)
+        XCTAssertEqual(board.changeCount, copied)
+        XCTAssertEqual(board.string(forType: .string), selected)
+    }
+
+    @MainActor
+    func testRexDelayedCopyCanOnlyBeUsedByTheSameGestureAndField() {
+        let board = makePasteboard(containing: "prior clipboard")
+        defer { board.releaseGlobally() }
+        let started = ContinuousClock.now
+        let gesture = RexCopyOnSelect(before: board.changeCount, released: started)
+        gesture.observe(board.changeCount, at: started)
+        XCTAssertNil(gesture.read(on: board, at: started, isCurrent: { true }))
+        board.clearContents()
+        board.setString("selected 👋", forType: .string)
+        gesture.observe(board.changeCount, at: started + .milliseconds(120))
+        XCTAssertNil(gesture.read(on: board, at: started + .seconds(1), isCurrent: { false }))
+        XCTAssertEqual(gesture.read(on: board, at: started + .seconds(2), isCurrent: { true }), "selected 👋")
+        XCTAssertNil(gesture.read(on: board, at: started + .seconds(31), isCurrent: { true }))
+        board.clearContents()
+        board.setString("newer copy", forType: .string)
+        XCTAssertNil(gesture.read(on: board, at: started + .seconds(3), isCurrent: { true }))
+        XCTAssertEqual(board.string(forType: .string), "newer copy")
+    }
+
+    @MainActor
+    func testRexIgnoresAnUnrelatedWriteLongAfterTheDragOrTwoRapidCopies() {
+        let board = makePasteboard(containing: "prior clipboard")
+        defer { board.releaseGlobally() }
+        let started = ContinuousClock.now
+        let late = RexCopyOnSelect(before: board.changeCount, released: started)
+        let rapid = RexCopyOnSelect(before: board.changeCount, released: started)
+        board.clearContents()
+        board.setString("unrelated", forType: .string)
+        XCTAssertNil(late.read(on: board, at: started + .seconds(1), isCurrent: { true }))
+        board.clearContents()
+        board.setString("newer", forType: .string)
+        XCTAssertNil(rapid.read(on: board, at: started + .milliseconds(90), isCurrent: { true }))
+    }
+
+    @MainActor
     func testRexMouseHighlightWithEmptyAXSelectionUsesOnlyFreshCopyAndRestoresRichData() async throws {
         let board = makePasteboard(containing: "old clipboard")
         defer { board.releaseGlobally() }

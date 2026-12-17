@@ -85,7 +85,6 @@ final class SelectionRewriteController: ObservableObject {
                 }
                 if RexSelection.isTerminal(element, app: app) {
                     if let text = dragTracker.selectedText(in: element) {
-                        DebugLog.log("rewrite: Rex drag")
                         return (element, text, true)
                     }
                     if let text = await RexSelection.read(from: element, app: app) {

@@ -51,7 +51,7 @@ above about what is sent — and when — applies unchanged to a custom endpoint
 
 | Capability | What it reads | Stored? |
 |---|---|---|
-| Rewrite selection | Selected text, on demand | No |
+| Rewrite selection | Selected text on demand. In Rex, Pluma can use a fresh copy from the drag, check the text under the drag, or invoke Copy and restore the clipboard. | Rex drag positions, a text fingerprint and clipboard version stay in memory briefly. No selection text is saved. |
 | Autocomplete | Focused field text before the caret | In memory for the active suggestion only |
 | Screen context (opt-in) | Frontmost window OCR at request time | No — discarded after the request |
 | Conversation awareness (opt-in, requires screen context) | Visible conversation text in the frontmost window via Accessibility, OCR fallback, at request time | No — used for one request and discarded |

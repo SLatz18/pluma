@@ -46,6 +46,12 @@ and a deliberate AppKit overlay — under Swift 6 strict concurrency.
   <img src="docs/images/rewrite-window.png" alt="The Rewrite page: WHEN → THEN → RESULT flow, stackable recipes, and an on-device playground" width="70%">
 </p>
 
+In Rex, drag to highlight text and press your selection rewrite shortcut.
+If Rex copies on selection, Pluma can use that copy for 30 seconds in the
+same terminal. The preview offers **Copy** so you control where to paste it.
+Under Autocomplete, turn off **Draw suggestions in the line** to show the
+suggested words and shortcuts together in the bottom popup.
+
 Default hotkeys use Caps Lock chords (⇪E rewrite, ⇪R rewrite what I copied,
 ⇪Space dictate, ⇪D draft a reply, ⇪L read). Turn on
 **Use Caps Lock for shortcuts** in Settings → General, or keep using

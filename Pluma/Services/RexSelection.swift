@@ -47,12 +47,46 @@ struct RexDrag {
     }
 }
 
+// Rex can copy on mouse-up, before the rewrite shortcut. Only remember
+// the generation number. Read text on explicit rewrite, never while dragging.
+@MainActor
+final class RexCopyOnSelect {
+    private let before: Int
+    private let released: ContinuousClock.Instant
+    private(set) var version: Int?
+
+    init(before: Int, released: ContinuousClock.Instant = .now) {
+        self.before = before
+        self.released = released
+    }
+
+    // The app can publish the copy on either side of our mouse-up callback.
+    // Never follow another write or adopt a change long after the gesture.
+    func observe(_ count: Int, at now: ContinuousClock.Instant = .now) {
+        guard version == nil, count == before + 1, now - released <= .milliseconds(500) else { return }
+        version = count
+    }
+
+    func read(on board: NSPasteboard, at now: ContinuousClock.Instant = .now,
+              isCurrent: () -> Bool) -> String? {
+        guard now - released <= .seconds(30), !Task.isCancelled, isCurrent() else { return nil }
+        observe(board.changeCount, at: now)
+        guard let version, board.changeCount == version, board.accessBehavior != .alwaysDeny,
+              board.types?.contains(.string) == true,
+              let text = board.string(forType: .string), TextEnvelope(text) != nil,
+              board.changeCount == version, isCurrent(), !Task.isCancelled else { return nil }
+        return text
+    }
+}
+
 @MainActor
 final class RexDragTracker {
     private var activation: NSObjectProtocol?
     private var monitor: Any?
-    private var startPoint: CGPoint?
-    private var highlight: (element: AXUIElement, drag: RexDrag, fingerprint: Int, time: ContinuousClock.Instant)?
+    private var startPoint: (position: CGPoint, version: Int, sawDown: Bool)?
+    private var highlight: (element: AXUIElement, drag: RexDrag, fingerprint: Int?, time: ContinuousClock.Instant)?
+    private var autoCopy: RexCopyOnSelect?
+    private var observation: Task<Void, Never>?
 
     func start(shortcut: @escaping @MainActor @Sendable () -> UInt32?) {
         activation = NSWorkspace.shared.notificationCenter.addObserver(
@@ -64,47 +98,93 @@ final class RexDragTracker {
     }
 
     isolated deinit {
+        observation?.cancel()
         if let activation { NSWorkspace.shared.notificationCenter.removeObserver(activation) }
         if let monitor { NSEvent.removeMonitor(monitor) }
+    }
+
+    private func clear() {
+        observation?.cancel()
+        observation = nil
+        autoCopy = nil
+        startPoint = nil
+        highlight = nil
     }
 
     private func attach(shortcut: @escaping @MainActor @Sendable () -> UInt32?) {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
-        startPoint = nil
-        highlight = nil
+        clear()
         guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.superlogical.rex" else { return }
         monitor = NSEvent.addGlobalMonitorForEvents(
-            matching: [.leftMouseDown, .leftMouseUp, .rightMouseDown, .scrollWheel, .keyDown]
+            matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .scrollWheel, .keyDown]
         ) { [weak self] event in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                if event.type == .keyDown, UInt32(event.keyCode) == shortcut() { return }
-                let start = self.startPoint
-                self.startPoint = nil
-                self.highlight = nil
-                guard event.type == .leftMouseDown || event.type == .leftMouseUp,
-                      let point = event.cgEvent?.location, event.clickCount == 1,
-                      event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
-                      let app = NSWorkspace.shared.frontmostApplication,
-                      app.bundleIdentifier == "com.superlogical.rex" else { return }
-                if event.type == .leftMouseDown { self.startPoint = point; return }
-                guard let start, hypot(point.x - start.x, point.y - start.y) >= 4,
-                      let element = AXFocus.focusedElement(), !AXFocus.isSecureTextField(element),
-                      RexSelection.isTerminal(element, app: app) else { return }
-                let drag = RexDrag(start: start, end: point)
-                // Keep only a short-lived fingerprint, never the terminal text.
-                guard let text = drag.text(in: element) else { return }
-                self.highlight = (element, drag, text.hashValue, .now)
+                self.handle(event, shortcut: shortcut(), on: .general) {
+                    guard let app = NSWorkspace.shared.frontmostApplication,
+                          app.bundleIdentifier == "com.superlogical.rex",
+                          let element = AXFocus.focusedElement(), !AXFocus.isSecureTextField(element),
+                          RexSelection.isTerminal(element, app: app) else { return nil }
+                    return element
+                }
+            }
+        }
+        DebugLog.log("Rex selection monitor: \(monitor == nil ? "unavailable" : "ready")", at: .verbose)
+    }
+
+    func handle(_ event: NSEvent, shortcut: UInt32?, on board: NSPasteboard, terminal: () -> AXUIElement?) {
+        if event.type == .keyDown, UInt32(event.keyCode) == shortcut,
+           !event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty { return }
+        if event.type == .leftMouseDragged, startPoint != nil { return }
+        let start = startPoint
+        clear()
+        guard event.type == .leftMouseDown || event.type == .leftMouseUp || event.type == .leftMouseDragged,
+              let point = event.cgEvent?.location else { return }
+        if event.type != .leftMouseUp {
+            // The click that activates Rex can precede monitor installation.
+            // A drag already in progress can still establish a clipboard baseline.
+            startPoint = (point, board.changeCount, event.type == .leftMouseDown)
+            return
+        }
+        guard let start, hypot(point.x - start.position.x, point.y - start.position.y) >= 4,
+              let element = terminal() else { return }
+        let now = ContinuousClock.now
+        let copy = RexCopyOnSelect(before: start.version, released: now)
+        copy.observe(board.changeCount)
+        autoCopy = copy
+        let drag = RexDrag(start: start.position, end: point)
+        // Endpoint estimation is optional. Failure to map a terminal cell
+        // must never discard the copy that came with this gesture.
+        let estimate = copy.version == nil && start.sawDown ? drag.text(in: element)?.hashValue : nil
+        highlight = (element, drag, estimate, now)
+        DebugLog.log("Rex drag: copy=\(copy.version != nil) geometry=\(estimate != nil)", at: .verbose)
+        guard copy.version == nil else { return }
+        observation = Task {
+            for _ in 0..<20 {
+                do { try await Task.sleep(for: .milliseconds(25)) } catch { return }
+                copy.observe(board.changeCount)
+                if copy.version != nil {
+                    DebugLog.log("Rex drag: delayed copy", at: .verbose)
+                    return
+                }
             }
         }
     }
 
-    func selectedText(in element: AXUIElement) -> String? {
+    func selectedText(in element: AXUIElement, on board: NSPasteboard = .general,
+                      focused: (AXUIElement) -> Bool = AXFocus.stillFocused) -> String? {
         guard let highlight, highlight.time.duration(to: .now) < .seconds(60),
-              CFEqual(highlight.element, element), AXFocus.stillFocused(element),
-              let text = highlight.drag.text(in: element),
-              text.hashValue == highlight.fingerprint else { return nil }
+              CFEqual(highlight.element, element), focused(element) else { return nil }
+        if let text = autoCopy?.read(on: board, isCurrent: {
+            self.highlight?.time == highlight.time && focused(element)
+        }) {
+            DebugLog.log("rewrite: Rex copy on select")
+            return text
+        }
+        guard let fingerprint = highlight.fingerprint,
+              let text = highlight.drag.text(in: element), text.hashValue == fingerprint else { return nil }
+        DebugLog.log("rewrite: Rex drag geometry")
         return text
     }
 }
