@@ -16,7 +16,7 @@ enum DictationProviderChoice: String, CaseIterable, Codable, Identifiable, Senda
     var detail: String {
         switch self {
         case .appleOnDevice: "Private. Nothing leaves your Mac."
-        case .openAI: "Sends microphone audio to OpenAI."
+        case .openAI: "Sends microphone audio to \(OpenAIEndpoint.destinationName())."
         }
     }
 

@@ -32,9 +32,12 @@ final class SpeechTranscriptionEngine: DictationTranscribing {
     private var resolvedLocale: Locale?
     private var analyzer: SpeechAnalyzer?
     private var capture: AudioCaptureSession?
+    var inputLevel: Float { capture?.inputLevel ?? 0 }
+    var inputID: String? { capture?.inputID }
     private var resultsTask: Task<Void, Never>?
     private var finalText = ""
     private var isDrained = false
+    private var generation = 0
 
     // Finalizing an on-device session takes well under a second. Waiting for it
     // is bounded anyway: whatever wedges the analyzer, the words already
@@ -90,6 +93,23 @@ final class SpeechTranscriptionEngine: DictationTranscribing {
         }
     }
 
+    // Format discovery can outlive Escape, or even the next press. No microphone
+    // may be opened until this generation is rechecked on the main actor.
+    func beginCapture<Format>(
+        resolve: @MainActor () async -> Format?
+    ) async throws -> (Int, Format) {
+        generation += 1
+        let session = generation
+        let format = await resolve()
+        try checkSession(session)
+        guard let format else { throw SpeechTranscriptionError.noCompatibleAudioFormat }
+        return (session, format)
+    }
+
+    private func checkSession(_ session: Int) throws {
+        guard generation == session, !Task.isCancelled else { throw CancellationError() }
+    }
+
     // `contextStrings` is resolved after the microphone is already live. Screen
     // OCR costs a few hundred milliseconds, and the input stream buffers, so
     // opening the mic first means no speech is lost while the bias terms are
@@ -103,14 +123,10 @@ final class SpeechTranscriptionEngine: DictationTranscribing {
         finalText = ""
         let transcriber = makeTranscriber(locale: locale)
 
-        guard
-            let format = await SpeechAnalyzer.bestAvailableAudioFormat(
-                compatibleWith: [transcriber]
-            )
-        else {
-            throw SpeechTranscriptionError.noCompatibleAudioFormat
+        let (session, format) = try await beginCapture {
+            await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber])
         }
-
+        try checkSession(session)
         let capture = AudioCaptureSession(targetFormat: format)
         self.capture = capture
         let stream = try capture.start()
@@ -119,20 +135,24 @@ final class SpeechTranscriptionEngine: DictationTranscribing {
         self.analyzer = analyzer
 
         let terms = await contextStrings()
+        try checkSession(session)
         if !terms.isEmpty {
             let context = AnalysisContext()
             context.contextualStrings[.general] = terms
             try? await analyzer.setContext(context)
+            try checkSession(session)
             DebugLog.log("dictation bias terms: \(terms.count)")
         }
 
         try await analyzer.start(inputSequence: stream.map { AnalyzerInput(buffer: $0.buffer) })
 
+        try checkSession(session)
         resultsTask = Task { [weak self] in
             do {
                 for try await result in transcriber.results {
                     let text = String(result.text.characters)
                     await MainActor.run {
+                        guard self?.generation == session else { return }
                         self?.handle(text: text, isFinal: result.isFinal)
                     }
                 }
@@ -142,23 +162,33 @@ final class SpeechTranscriptionEngine: DictationTranscribing {
         }
     }
 
+    @discardableResult
+    func stopCapture() -> Bool {
+        guard let capture else { return false }
+        self.capture = nil
+        capture.stop()
+        return true
+    }
+
     // Ends the session and returns everything that was finalized.
     func finish() async -> String {
-        capture?.stop()
-        capture = nil
+        let session = generation
+        stopCapture()
 
         isDrained = false
         let drain = Task { [weak self] in
+            guard self?.generation == session else { return }
             await self?.drain()
-            self?.isDrained = true
+            if self?.generation == session { self?.isDrained = true }
         }
         // Polled rather than raced inside a task group: a group waits for every
         // child before returning, so an analyzer that ignores cancellation would
         // make the timeout itself hang. This loop can't be held hostage.
         let deadline = ContinuousClock.Instant.now + Self.drainTimeout
-        while !isDrained, ContinuousClock.Instant.now < deadline {
+        while session == generation, !isDrained, ContinuousClock.Instant.now < deadline {
             try? await Task.sleep(for: .milliseconds(25))
         }
+        guard session == generation else { return "" }
         if !isDrained {
             DebugLog.log("dictation finalize stalled; using what was transcribed", at: .quiet)
             drain.cancel()
@@ -167,10 +197,13 @@ final class SpeechTranscriptionEngine: DictationTranscribing {
         resultsTask = nil
         analyzer = nil
 
+        generation += 1
+        defer { finalText = "" }
         return DictationTranscript.assemble(finalText)
     }
 
     private func drain() async {
+        let results = resultsTask
         if let analyzer {
             do {
                 try await analyzer.finalizeAndFinishThroughEndOfInput()
@@ -178,19 +211,18 @@ final class SpeechTranscriptionEngine: DictationTranscribing {
                 DebugLog.log("dictation finalize failed: \(error.localizedDescription)", at: .quiet)
             }
         }
-        await resultsTask?.value
+        await results?.value
     }
 
     func cancel() async {
-        capture?.stop()
-        capture = nil
+        generation += 1
+        stopCapture()
         resultsTask?.cancel()
         resultsTask = nil
-        if let analyzer {
-            await analyzer.cancelAndFinishNow()
-        }
+        let outgoing = analyzer
         analyzer = nil
         finalText = ""
+        await outgoing?.cancelAndFinishNow()
     }
 
     private func handle(text: String, isFinal: Bool) {

@@ -12,7 +12,8 @@ enum OpenAITTSClient {
             throw OpenAITranscriptionError.missingKey
         }
 
-        var request = URLRequest(url: OpenAIEndpoint.url("audio/speech"))
+        var request = URLRequest(url: try OpenAIEndpoint.url("audio/speech"))
+        request.timeoutInterval = RewriteTimeouts.serviceRequest
         request.httpMethod = "POST"
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")

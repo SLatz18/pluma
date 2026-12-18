@@ -68,3 +68,49 @@ final class AudioCaptureSessionTests: XCTestCase {
         }
     }
 }
+
+@MainActor
+final class SpeechStartupCancellationTests: XCTestCase {
+    // A synthetic format stands in for a delayed SpeechAnalyzer result. Never
+    // call prepare(), start(), microphone discovery or Speech in these tests.
+    func testCancelDuringFormatLookupCannotOpenTheMicrophone() async throws {
+        let engine = SpeechTranscriptionEngine()
+        do {
+            _ = try await engine.beginCapture {
+                await engine.cancel()
+                return 16_000
+            }
+            XCTFail("A cancelled lookup returned a usable format")
+        } catch is CancellationError {}
+    }
+
+    func testFirstLookupCannotResumeIntoANewSession() async throws {
+        let engine = SpeechTranscriptionEngine()
+        var opened: [Int] = []
+        do {
+            let (_, old) = try await engine.beginCapture {
+                await engine.cancel()
+                if let (_, current) = try? await engine.beginCapture(resolve: { 48_000 }) {
+                    opened.append(current)
+                }
+                return 16_000
+            }
+            opened.append(old)
+        } catch is CancellationError {}
+        XCTAssertEqual(opened, [48_000])
+    }
+
+    func testCancelledStartCannotOpenCaptureBeforeEngineTeardown() async throws {
+        let engine = SpeechTranscriptionEngine()
+        let start = Task {
+            try await engine.beginCapture {
+                withUnsafeCurrentTask { $0?.cancel() }
+                return 16_000
+            }
+        }
+        do {
+            _ = try await start.value
+            XCTFail("The cancelled startup task reopened capture")
+        } catch is CancellationError {}
+    }
+}

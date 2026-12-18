@@ -2,7 +2,7 @@ import AppKit
 import Carbon.HIToolbox
 import CoreGraphics
 
-/// ⇪4 opens macOS Spotlight's built-in clipboard history.
+/// Opens Spotlight's built-in clipboard history. The default trigger is ⇪4.
 ///
 /// macOS ships no bindable clipboard-history action, so there is nothing to
 /// register against directly. That was established rather than assumed: the
@@ -30,19 +30,16 @@ import CoreGraphics
 /// - **An already-open Spotlight is not toggled shut.** The same probe answers
 ///   that, so ⌘Space is skipped when Spotlight is already up.
 @MainActor
-final class ClipboardHistoryController {
+final class ClipboardHistoryController: ObservableObject {
     /// SwiftUI re-initializes `App` structs and `@StateObject(wrappedValue:)`
     /// autoclosures are lazy, so a hotkey owner must be a singleton or it
     /// either double-registers or — for a controller with no UI referencing
     /// it — never gets built at all. Started explicitly from the app delegate.
     static let shared = ClipboardHistoryController()
 
-    /// Hardcoded ⇪4, not a Preferences-backed recordable shortcut: the
-    /// existing per-shortcut pattern costs three UserDefaults keys, a
-    /// getter/setter pair, a `syncCapsChordShortcuts` entry and two UI
-    /// surfaces, which is a settings subsystem rather than a nearly-free
-    /// reuse. See PLAN.md.
-    static let keyCode = UInt32(kVK_ANSI_4)
+    @Published private(set) var shortcut: GlobalShortcut
+    @Published private(set) var shortcutConflict: String?
+    private let registerShortcut: (GlobalShortcut) -> String?
 
     /// How long to wait for Spotlight's window after ⌘Space. On timeout the
     /// sequence BAILS rather than sending ⌘4 blind — see `openHistory()`.
@@ -74,10 +71,13 @@ final class ClipboardHistoryController {
 
     init(
         probe: any SpotlightPresenceProbing = SpotlightPresence(),
-        defaults: UserDefaults = .standard
+        defaults: UserDefaults = .standard,
+        registration: ((GlobalShortcut) -> String?)? = nil
     ) {
         self.probe = probe
         self.defaults = defaults
+        shortcut = Preferences.historyShortcut(from: defaults)
+        registerShortcut = registration ?? { [hotkey] in hotkey.register($0, in: .clipboardHistory) }
     }
 
     // MARK: - Registration
@@ -110,23 +110,33 @@ final class ClipboardHistoryController {
         }
     }
 
-    /// The registered chord has to be recomputed, not stored as a constant.
-    /// `CapsLockExpander.reevaluate()` sets the tap's chord from
-    /// `capsChordIncludesShift`, so with that setting on the tap delivers
-    /// ⌃⌥⌘⇧4 and a hardcoded ⌃⌥⌘4 registration would never fire — the
-    /// feature would be silently dead with nothing in the logs.
     private func register() {
-        hotkey.register(currentShortcut(), in: .clipboardHistory)
+        let updated = currentShortcut()
+        shortcutConflict = registerShortcut(updated)
+        if let failure = shortcutConflict {
+            DebugLog.log("Clipboard history: \(failure)", at: .quiet)
+        } else {
+            shortcut = updated
+        }
     }
 
     func currentShortcut() -> GlobalShortcut {
-        GlobalShortcut(
-            keyCode: Self.keyCode,
-            carbonModifiers: GlobalShortcut.capsChordModifiers(
-                includesShift: Preferences.capsChordIncludesShift(from: defaults)
-            ),
-            display: GlobalShortcut.clipboardHistoryDefault.display
+        Preferences.historyShortcut(from: defaults)
+    }
+
+    func recordShortcut(_ candidate: GlobalShortcut) {
+        let updated = candidate.aligningCapsChord(
+            includesShift: Preferences.capsChordIncludesShift(from: defaults)
         )
+        guard !updated.isSpotlightHistorySequenceKey else {
+            shortcutConflict = "Spotlight uses ⌘Space and ⌘4 to open clipboard history. Choose another shortcut."
+            return
+        }
+        shortcutConflict = Preferences.conflictMessage(for: updated, ignoring: .clipboardHistory, from: defaults)
+            ?? registerShortcut(updated)
+        guard shortcutConflict == nil else { return }
+        Preferences.saveHistoryShortcut(updated, to: defaults)
+        shortcut = updated
     }
 
     // MARK: - The sequence

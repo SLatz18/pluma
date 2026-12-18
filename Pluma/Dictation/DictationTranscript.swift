@@ -33,14 +33,33 @@ enum DictationTranscript {
     // Dictating into the middle of a sentence needs a leading space; dictating
     // after a space, a newline, or an opening bracket does not.
     static func insertionText(_ transcript: String, precededBy prefix: String?) -> String {
-        let text = assemble(transcript)
+        var text = assemble(transcript)
         guard !text.isEmpty else { return "" }
         guard let prefix, let last = prefix.last else { return text }
+
+        // Speech often title-cases a fresh utterance. Only normalize common
+        // sentence starters in running prose. Preserve names, single-word
+        // answers, acronyms, mixed case and unknown or paragraph boundaries.
+        let prior = prefix.reversed().first { !$0.isWhitespace || $0.isNewline }
+        if let prior, prior.isLetter || prior.isNumber || prior == ",",
+           let space = text.firstIndex(of: " "),
+           Self.sentenceStarters.contains(String(text[..<space])) {
+            text = text.prefix(1).lowercased() + text.dropFirst()
+        }
 
         if last.isWhitespace || last.isNewline { return text }
         if Self.openingCharacters.contains(last) { return text }
         return " " + text
     }
+
+    private static let sentenceStarters: Set<String> = [
+        "A", "An", "The", "And", "But", "Or", "If", "So", "That", "This", "These",
+        "Those", "To", "For", "From", "With", "In", "On", "At", "By", "As", "We",
+        "They", "You", "He", "She", "It", "My", "Our", "Your", "Their", "Is", "Are",
+        "Was", "Were", "Have", "Has", "Do", "Does", "Can", "Could", "Would", "Should",
+        "Please", "Check", "Review", "Send", "Make", "Get", "Take", "See", "Confirm",
+        "Update", "Discuss", "Ask", "Find", "Add", "Change", "Finish", "Fix", "Follow"
+    ]
 
     private static let openingCharacters: Set<Character> = [
         "(", "[", "{", "\"", "'", "“", "‘", "<", "/", "-", "—", "@", "#", "$"

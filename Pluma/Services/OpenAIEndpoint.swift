@@ -7,8 +7,18 @@ import Foundation
 enum OpenAIEndpoint {
     static let defaultBaseURL = URL(string: "https://api.openai.com/v1")!
 
-    static func baseURL(from defaults: UserDefaults = .standard) -> URL {
-        customBaseURL(from: defaults) ?? defaultBaseURL
+    struct InvalidAddress: LocalizedError {
+        var errorDescription: String? { "Enter a valid HTTPS address in AI & models." }
+    }
+
+    // A selection is a routing decision. An incomplete custom URL must never
+    // send a key, text or audio to the default service instead.
+    static func baseURL(from defaults: UserDefaults = .standard) throws -> URL {
+        guard Preferences.cloudUseCustomEndpoint(from: defaults) else { return defaultBaseURL }
+        guard let address = validatedBaseURL(Preferences.cloudBaseURLString(from: defaults)) else {
+            throw InvalidAddress()
+        }
+        return address
     }
 
     static func customBaseURL(from defaults: UserDefaults = .standard) -> URL? {
@@ -36,25 +46,45 @@ enum OpenAIEndpoint {
 
     /// The base may carry a path prefix (many gateways serve `/openai/v1`),
     /// with or without a trailing slash — preserve it and append the API path.
-    static func url(_ path: String, from defaults: UserDefaults = .standard) -> URL {
-        baseURL(from: defaults).appendingPathComponent(path)
+    static func url(_ path: String, from defaults: UserDefaults = .standard) throws -> URL {
+        try baseURL(from: defaults).appendingPathComponent(path)
     }
 
     /// What data-path copy should call the destination, so labels stay truthful
     /// when the cloud path points somewhere other than OpenAI.
     static func destinationName(from defaults: UserDefaults = .standard) -> String {
-        isCustom(in: defaults) ? "your endpoint" : "OpenAI"
+        Preferences.cloudUseCustomEndpoint(from: defaults) ? "your endpoint" : "OpenAI"
     }
 
     /// The realtime API upgrades the same host to a websocket.
-    static func websocketURL(_ pathAndQuery: String, from defaults: UserDefaults = .standard) -> URL {
-        let base = baseURL(from: defaults)
-        var components = URLComponents(url: base, resolvingAgainstBaseURL: false)!
-        components.scheme = "wss"
+    static func websocketURL(_ pathAndQuery: String, from defaults: UserDefaults = .standard) throws -> URL {
+        try websocketURL(pathAndQuery, base: baseURL(from: defaults))
+    }
+
+    /// A single validated base serves both the live socket and its file retry.
+    static func websocketURL(_ pathAndQuery: String, base: URL) throws -> URL {
         let split = pathAndQuery.split(separator: "?", maxSplits: 1)
-        components.path = (components.path as NSString).appendingPathComponent(String(split[0]))
+        guard let path = split.first, !path.isEmpty,
+              var components = URLComponents(
+                url: base.appendingPathComponent(String(path)), resolvingAgainstBaseURL: false
+              ) else { throw InvalidAddress() }
+        components.scheme = "wss"
         components.query = split.count > 1 ? String(split[1]) : nil
-        return components.url!
+        guard let url = components.url else { throw InvalidAddress() }
+        return url
+    }
+
+    /// Audio must stay on the selected service even if a gateway redirects.
+    final class NoRedirects: NSObject, URLSessionTaskDelegate {
+        static let shared = NoRedirects()
+
+        func urlSession(
+            _ session: URLSession, task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+            completionHandler: @escaping @Sendable (URLRequest?) -> Void
+        ) {
+            completionHandler(nil)
+        }
     }
 }
 

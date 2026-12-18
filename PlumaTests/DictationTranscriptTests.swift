@@ -2,6 +2,20 @@ import XCTest
 @testable import Pluma
 
 final class DictationTranscriptTests: XCTestCase {
+    func testMidSentenceInsertionRespectsExistingCase() {
+        for prefix in ["I wanted to ", "I wanted to"] {
+            let space = prefix.hasSuffix(" ") ? "" : " "
+            XCTAssertEqual(DictationTranscript.insertionText("Check the numbers", precededBy: prefix),
+                           space + "check the numbers")
+        }
+        for prefix in ["", "Done. ", "OK? ", "Next! ", "Title\n  "] {
+            XCTAssertEqual(DictationTranscript.insertionText("Check this", precededBy: prefix), "Check this")
+        }
+        for text in ["Alex Rivera", "NASA", "I agree", "iOS", "New York", "Check"] {
+            XCTAssertEqual(DictationTranscript.insertionText(text, precededBy: "for "), text)
+        }
+    }
+
     func testAssembleCollapsesSegmentWhitespace() {
         XCTAssertEqual(
             DictationTranscript.assemble("  the quick   brown\nfox  "),

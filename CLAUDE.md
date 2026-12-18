@@ -12,7 +12,7 @@ generous spacing, trigger → action cards.
 ```sh
 xcodegen generate          # REQUIRED after adding/removing files; globs folders
 xcodebuild -project Pluma.xcodeproj -scheme Pluma -configuration Debug \
-  -derivedDataPath DerivedData build   # append `test` for tests
+  -derivedDataPath DerivedData build   # for tests replace build with PLUMA_APP_ID=com.scottlatz.Pluma.TestHost test
 ```
 
 - `Pluma.xcodeproj` is generated — never hand-edit; edit `project.yml` or
@@ -20,7 +20,7 @@ xcodebuild -project Pluma.xcodeproj -scheme Pluma -configuration Debug \
   tool calls race it).
 - Signing is the stable "Local Self-Signed" identity so Accessibility/TCC
   grants and Keychain ACLs survive rebuilds. Keep it.
-- Install: `ditto DerivedData/Build/Products/Debug/Pluma.app ~/Applications/Pluma.app`
+- Install: `./scripts/install-local.sh`
   (`/Applications` needs admin; `~/Applications` behaves identically).
 - **Once Pluma has a Developer ID (or Apple Development team):** migrate
   `Services/KeychainStore.swift` from the file-based keychain to the data
@@ -36,10 +36,23 @@ xcodebuild -project Pluma.xcodeproj -scheme Pluma -configuration Debug \
 
 - `App/PlumaApp.swift` — builds shared `SuggestionOverlayController` and
   injects it into all presenters. One overlay panel, owner-scoped hides.
+  Status presentations (`.status`) default to Bottom center. Status notices
+  in Settings also offers the caret and the notch HUD (`NotchHUDRenderer`, a
+  `NSGlassEffectView` capsule framed by `NotchGeometry` in
+  `DesignSystem/OverlayPresentation.swift`). `NotchGeometry`,
+  `StatusPlacement`, `OverlayPlacementPolicy`, `NotchHUDRenderer`, and the
+  `NotchPlacementTests` case live inside existing files because they were
+  written where `xcodegen` could not run — split them out and regenerate when
+  next on a Mac.
 - `DesignSystem/` — semantic tokens, feature definitions, shared surfaces,
   WHEN → THEN → RESULT flow, and overlay presentations (`DS.*`).
 - `Views/MainWindowView.swift` — the single window (`Window` scene, no
-  Settings scene). Sidebar: Overview / Rewrite / Autocomplete / Dictation /
+  Settings scene). Compact keeps all five tabs visible when the gear opens
+  Settings. AI & models, Writing & style, Keyboard, Privacy & permissions and
+  Developer expand in place. Done, Escape and the active gear return to the last tool.
+  The persistent pluma.useClassicSidebar flag under Settings → Developer
+  restores the split view. Classic exposes it in General. Both
+  use MainNavigation and the same controllers. Pages: Overview / Rewrite / Autocomplete / Dictation /
   Reader, then a Settings group (General / AI / Writing / Privacy, rendered by
   `SettingsPageView`) + Developer when unlocked. `MainNavigation.shared` is
   the one selection plus contextual focus/return route; ⌘,, the menu bar
@@ -51,7 +64,8 @@ xcodebuild -project Pluma.xcodeproj -scheme Pluma -configuration Debug \
 - `Services/OpenAICredentials.swift` — the sole observable OpenAI credential
   presence/validation state. The secret itself stays in Keychain and engines
   read it only at request time. Views must not add local `hasKey` state or a
-  second key editor.
+  second key editor. Route all requests through throwing OpenAIEndpoint URL
+  builders. An incomplete custom selection must fail before making a request.
 - `Providers/RewriteRunner.swift` — chain runner. The `@MainActor` variant
   reports progress; the nonisolated variant exists because the macOS Services
   handler blocks its thread on a semaphore (a MainActor hop would deadlock).

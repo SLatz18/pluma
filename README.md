@@ -36,8 +36,8 @@ and a deliberate AppKit overlay — under Swift 6 strict concurrency.
 | | |
 |---|---|
 | **Rewrite** | Stack recipes (Improve, Shorten, Fix Grammar, Professional) into a pipeline. Run it from a global hotkey, the in-app playground, or the clipboard fallback (copy, press ⇪R, paste) for apps where selection fails, like Google Docs. |
-| **Autocomplete** | Debounced ghost text at the caret in other apps. Tab = next word, Shift-Tab = all, Escape dismisses. |
-| **Dictation** | Push-to-talk at the caret. On-device speech by default; optional cleanup; optional OpenAI transcription. Hold ⇪D and speak an intent to draft a reply from the visible conversation. |
+| **Autocomplete** | Gray suggestions appear inline with a dark shortcut bar at the bottom of the active display. Tab accepts one word, Shift-Tab accepts all, and Escape dismisses. Editors with limited caret information use a suggestion chip. |
+| **Dictation** | Push to talk with a live meter and timer. If your microphone disconnects, Pluma uses an available input and checks for your preferred mic on the next recording. On-device speech is the default. Cleanup and OpenAI transcription are optional. Hold ⇪D and speak an intent to draft a reply from the visible conversation. |
 | **Reader** | Speak the selection verbatim, or summarize it with the configured writing model first. Apple on-device voices (with Premium setup help) by default; optional cloud TTS (OpenAI, or any OpenAI-compatible endpoint you configure). Press again to stop. |
 | **Screen context** | Opt-in OCR of the frontmost window so names on screen bias dictation and completions. Nothing stored. |
 | **Style memory** | Opt-in local phrases from accepted suggestions (capped). Clear anytime. |
@@ -46,14 +46,52 @@ and a deliberate AppKit overlay — under Swift 6 strict concurrency.
   <img src="docs/images/rewrite-window.png" alt="The Rewrite page: WHEN → THEN → RESULT flow, stackable recipes, and an on-device playground" width="70%">
 </p>
 
+In Rex, drag to highlight text and press your selection rewrite shortcut.
+If Rex copies on selection, Pluma can use that copy for 30 seconds in the
+same terminal. The preview offers **Copy** so you control where to paste it.
+Choose **Popup** under Autocomplete to show suggested words and shortcuts
+together, or **Inline** to place words at the caret. Dictation has its own
+**Live transcript** choice. The two settings start with your previous
+preference and can now be changed independently.
+
 Default hotkeys use Caps Lock chords (⇪E rewrite, ⇪R rewrite what I copied,
-⇪Space dictate, ⇪D draft a reply, ⇪L read). Turn on
-**Use Caps Lock for shortcuts** in Settings → General, or keep using
+⇪Space dictate, ⇪D draft a reply, ⇪L read, ⇪4 clipboard history). Turn on
+**Caps Lock shortcuts** in Settings → Keyboard, or keep using
 [Hyperkey](https://hyperkey.app), or record any ordinary shortcut in-app with
-**Change…**. Settings live in the sidebar of the one pluma window — ⌘, or the
-menu bar icon takes you there. Settings → AI is the unified control center for
-writing engines, dictation transcription and cleanup, Reader voices/models,
-data paths, and the one shared OpenAI Keychain credential.
+**Change…**.
+
+Compact is the default window. Click the gear, press **⌘,** or use the menu
+bar to open Settings in place. Click **Done**, press **Esc** or click the
+gear again to return to your last tool. You can also switch tabs directly.
+Overview shows the active microphone and Reader voice when those tools
+are ready. Open **Review permissions** to see access and processing details.
+
+In Rewrite, **Next sample** cycles through examples until you edit the
+original. **Reset** restores the recipe you had when you opened the tab and
+keeps your draft. In Autocomplete, click **Tab Word** or **⇧ Tab All** in
+the preview to try accepting a suggestion. In Reader, **Play sample** uses
+the selected voice. Type your own text to read it instead. Your Reader draft
+stays in memory while you navigate.
+
+- **AI & models** is the first section in Settings. You can also open it
+  from Overview. Rewrite, Autocomplete and Reader summaries share a writing
+  engine. Dictation transcription, speech cleanup and Reader speech each
+  have their own engine. Writing and cleanup share the selected Ollama model
+  when both use Ollama.
+- **Cloud access** under AI & models manages the shared endpoint and API key.
+  Choosing Custom URL requires a valid HTTPS address before cloud requests can
+  run. Switching back to OpenAI keeps your saved custom address.
+- **Writing & style** groups screen context, conversation awareness, learned
+  style, spelling engine and the style profile. Autocomplete and Dictation
+  link here directly.
+- **Keyboard** lets you change all six shortcuts. With Caps Lock shortcuts
+  and Tap for Caps Lock enabled, adjust the longest press counted as a tap.
+- **Privacy & permissions** shows access, processing and stored writing data.
+
+To restore the original layout, open **Settings → Developer**, turn on
+**Developer mode**, then enable **Use classic sidebar**. In Classic, turn off
+**General → Use classic sidebar** to return to Compact. Both layouts share
+your settings, shortcuts and recipes.
 
 ## Privacy in one screen
 
@@ -71,10 +109,10 @@ Full detail: [PRIVACY.md](PRIVACY.md).
 
 ## Developer mode
 
-Hidden behind a cheat code: with the pluma window focused, press
-**↑ ↑ ↓ ↓ ← → ← →**. A **Developer** page appears in the sidebar; entering the
-code again removes it. There is also a plain switch in Settings → General for
-when the code slips your mind.
+Turn on **Developer mode** under **Settings → Developer** in Compact or
+**General** in Classic. You can also toggle it with **↑ ↑ ↓ ↓ ← → ← →**
+while the pluma window has focus. Select **Open diagnostics** in Compact
+or **Developer** in the classic sidebar.
 
 It holds the things worth having when a feature misbehaves in another app:
 
@@ -137,24 +175,35 @@ xcodebuild \
 Install a debug build without needing admin rights:
 
 ```sh
-ditto DerivedData/Build/Products/Debug/Pluma.app ~/Applications/Pluma.app
+./scripts/install-local.sh
 ```
 
-Signing uses a stable **Local Self-Signed** identity so Accessibility grants
-survive rebuilds. Hardened runtime is off for that local identity (library
+The installer verifies the signature and compares the new app’s designated
+requirement with the installed copy. It asks Pluma to quit, waits for exit,
+backs up the old bundle under `~/Library/Application Support/pluma/Updates/`,
+then launches the replacement from `~/Applications/Pluma.app`. If quitting
+fails, the installer leaves the current app in place.
+
+Keep the original **Local Self-Signed** certificate and its private key.
+Recreating a certificate with the same name changes the app’s identity and
+can trigger new permission requests. macOS may still require confirmation.
+For local tests, pass `PLUMA_APP_ID=com.scottlatz.Pluma.TestHost` to xcodebuild
+so the test copy has a separate identity.
+
+Hardened runtime is off for that local identity (library
 validation breaks the test bundle without a Developer ID). Distribution builds
-should use Developer ID + hardened runtime + notarization — see
+should use Developer ID + hardened runtime + notarization. See
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Use it
 
 1. Build and open pluma; grant Accessibility when asked.
 2. Pick a recipe pipeline on the Rewrite page; try it in the playground.
-3. Select text in another app → **Caps Lock E** (or your shortcut).
-4. Enable Autocomplete / Dictation / Reader from their sidebar pages as needed.
+3. Select text in another app and press **Caps Lock E** (or your shortcut). Review the preview, then choose **Replace** or **Keep original**. Return applies the rewrite when the preview shows ↵. Undo is available after replacing.
+4. Enable Autocomplete / Dictation / Reader from their tabs as needed.
 
 **Edit with pluma** remains available as a macOS Service (right-click →
-Services) for apps where Accessibility insertion misbehaves.
+Services) for apps where Accessibility insertion misbehaves. The Service returns plain text. Use it only where losing formatting such as links or bold text is acceptable.
 
 ## Architecture
 

@@ -31,7 +31,7 @@ struct AnywhereCard: View {
         } else if model.chain.isEmpty {
             "Pick a recipe above to give the shortcut a pipeline."
         } else {
-            "Runs your pipeline — built above — on text selected in any app."
+            "Preview the rewrite next to the selection. Return replaces it. Esc keeps the original."
         }
     }
 }

@@ -1,7 +1,24 @@
+import AppKit
 import XCTest
 @testable import Pluma
 
 final class DesignSystemTests: XCTestCase {
+    @MainActor
+    func testBrandImagesLoadAsTemplatesInTheApp() throws {
+        let mark = try XCTUnwrap(NSImage(named: "PlumaMark"))
+        XCTAssertTrue(mark.isTemplate)
+        XCTAssertEqual(mark.size, NSSize(width: 18, height: 18))
+        let wordmark = try XCTUnwrap(NSImage(named: "PlumaWordmark"))
+        XCTAssertTrue(wordmark.isTemplate)
+        XCTAssertEqual(wordmark.size, NSSize(width: 90, height: 31))
+    }
+
+    func testAppUsesCompiledNativeIconInsteadOfLegacyPaddedTile() throws {
+        let info = try XCTUnwrap(Bundle.main.infoDictionary)
+        XCTAssertEqual(info["CFBundleIconName"] as? String, "PlumaIcon")
+        XCTAssertNotNil(Bundle.main.url(forResource: "PlumaIcon", withExtension: "icns"))
+    }
+
     func testFeatureDefinitionsCoverEveryFeatureExactlyOnce() {
         XCTAssertEqual(
             Set(FeatureDefinition.all.map(\.id)),

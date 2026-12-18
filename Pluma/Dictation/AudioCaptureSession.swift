@@ -1,4 +1,5 @@
 import AVFoundation
+import os
 
 // AVAudioPCMBuffer predates Sendable and isn't marked, but each buffer here is
 // freshly converted, handed off once, and never touched again by the producer.
@@ -27,6 +28,36 @@ final class AudioCaptureSession: NSObject, @unchecked Sendable {
     private let captureQueue = DispatchQueue(label: "com.scottlatz.Pluma.audio-capture")
     private let targetFormat: AVAudioFormat
 
+    // Publish one level from the existing audio buffer. The view never
+    // receives samples or opens its own microphone.
+    private let meter = OSAllocatedUnfairLock(initialState: Float.zero)
+    var inputLevel: Float { meter.withLock { $0 } }
+
+    static func level(of buffer: AVAudioPCMBuffer) -> Float {
+        let n = Int(buffer.frameLength)
+        guard n > 0 else { return 0 }
+        var energy: Float = 0
+        let step = buffer.stride
+        if let data = buffer.floatChannelData?[0] {
+            for i in 0..<n {
+                let sample = data[i * step]
+                energy += sample * sample
+            }
+        } else if let data = buffer.int16ChannelData?[0] {
+            for i in 0..<n {
+                let sample = Float(data[i * step]) / 32768
+                energy += sample * sample
+            }
+        } else if let data = buffer.int32ChannelData?[0] {
+            for i in 0..<n {
+                let sample = Float(data[i * step]) / 2147483648
+                energy += sample * sample
+            }
+        }
+        guard energy.isFinite, energy > 0 else { return 0 }
+        return min(1, max(0, (10 * log10f(energy / Float(n)) + 55) / 45))
+    }
+
     // Everything below is touched only on captureQueue.
     private var continuation: AsyncStream<CapturedAudio>.Continuation?
     private var converter: AVAudioConverter?
@@ -37,46 +68,79 @@ final class AudioCaptureSession: NSObject, @unchecked Sendable {
         super.init()
     }
 
+    private var currentDevice: AVCaptureDevice?
+    private let route = OSAllocatedUnfairLock<String?>(initialState: nil)
+    var inputID: String? { route.withLock { $0 } }
+
     func start() throws -> AsyncStream<CapturedAudio> {
-        // The pinned device when one is selected and connected, otherwise the
-        // system default — resolved fresh each session so replugging a mic or
-        // changing the setting takes effect on the next press.
-        guard let device = MicrophoneSelection.captureDevice() else {
-            throw AudioCaptureError.noInputDevice
-        }
-
-        let input = try AVCaptureDeviceInput(device: device)
-
-        session.beginConfiguration()
-        guard session.canAddInput(input) else {
-            session.commitConfiguration()
-            throw AudioCaptureError.configurationFailed
-        }
-        session.addInput(input)
-
-        output.setSampleBufferDelegate(self, queue: captureQueue)
-        guard session.canAddOutput(output) else {
-            session.commitConfiguration()
-            throw AudioCaptureError.configurationFailed
-        }
-        session.addOutput(output)
-        session.commitConfiguration()
-
         let (stream, continuation) = AsyncStream.makeStream(of: CapturedAudio.self)
-        captureQueue.sync {
+        try captureQueue.sync {
+            let candidates = MicrophoneSelection.candidates()
+            guard !candidates.isEmpty else { throw AudioCaptureError.noInputDevice }
+            output.setSampleBufferDelegate(self, queue: captureQueue)
+            guard configureFirstAvailable(candidates) else { throw AudioCaptureError.configurationFailed }
             self.continuation = continuation
-            self.converter = nil
-            self.converterSourceFormat = nil
         }
-
-        // startRunning blocks until the device is live; keep it off the caller.
-        // Captures self (queue-confined, @unchecked Sendable) rather than the
-        // non-Sendable session directly.
         captureQueue.async { [self] in
+            guard self.continuation != nil else { return }
             session.startRunning()
+            scheduleRouteCheck()
         }
-
         return stream
+    }
+
+    // Opening a device is a better signal than discovery alone. A headset
+    // can still be listed while its audio link is shutting down.
+    static func firstUsable<T>(_ candidates: [T], open: (T) -> Bool) -> T? {
+        candidates.first(where: open)
+    }
+
+    private func configureFirstAvailable(_ devices: [AVCaptureDevice]) -> Bool {
+        session.beginConfiguration()
+        defer { session.commitConfiguration() }
+        for input in session.inputs { session.removeInput(input) }
+        currentDevice = Self.firstUsable(devices) { device in
+            guard let input = try? AVCaptureDeviceInput(device: device),
+                  session.canAddInput(input) else { return false }
+            session.addInput(input)
+            if !session.outputs.contains(output) {
+                guard session.canAddOutput(output) else {
+                    session.removeInput(input)
+                    return false
+                }
+                session.addOutput(output)
+            }
+            return true
+        }
+        converter = nil
+        converterSourceFormat = nil
+        let id = currentDevice?.uniqueID
+        route.withLock { $0 = id }
+        meter.withLock { $0 = 0 }
+        return currentDevice != nil
+    }
+
+    // A pause, a muted microphone or a slow start must not trigger a
+    // different microphone. Only move when the input becomes unavailable.
+    static func shouldRecover(connected: Bool, suspended: Bool) -> Bool {
+        !connected || suspended
+    }
+
+    private func scheduleRouteCheck() {
+        captureQueue.asyncAfter(deadline: .now() + .milliseconds(400)) { [weak self] in
+            guard let self, self.continuation != nil else { return }
+            defer { self.scheduleRouteCheck() }
+            guard Self.shouldRecover(connected: self.currentDevice?.isConnected == true,
+                                     suspended: self.currentDevice?.isSuspended == true) else { return }
+            self.meter.withLock { $0 = 0 }
+            self.route.withLock { $0 = nil }
+            let replacements = MicrophoneSelection.candidates()
+            guard !replacements.isEmpty else { return }
+            if self.session.isRunning { self.session.stopRunning() }
+            guard self.configureFirstAvailable(replacements) else { return }
+            self.session.startRunning()
+            DebugLog.log("dictation switched to a replacement input", at: .quiet)
+        }
     }
 
     // The whole teardown runs on the capture queue holding a *strong* reference,
@@ -91,6 +155,9 @@ final class AudioCaptureSession: NSObject, @unchecked Sendable {
         captureQueue.async { [self] in
             continuation?.finish()
             continuation = nil
+            currentDevice = nil
+            route.withLock { $0 = nil }
+            meter.withLock { $0 = 0 }
             session.stopRunning()
             session.beginConfiguration()
             for input in session.inputs {
@@ -114,6 +181,8 @@ extension AudioCaptureSession: AVCaptureAudioDataOutputSampleBufferDelegate {
         guard let source = Self.pcmBuffer(from: sampleBuffer) else { return }
 
         guard let converted = convert(source) else { return }
+        let level = Self.level(of: converted)
+        meter.withLock { $0 = level }
         continuation.yield(CapturedAudio(buffer: converted))
     }
 

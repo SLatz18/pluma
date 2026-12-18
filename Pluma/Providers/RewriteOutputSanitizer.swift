@@ -20,28 +20,39 @@ import Foundation
 /// own first line is far worse than leaving a preamble in. When a rule is not
 /// confident, it does nothing.
 enum RewriteOutputSanitizer {
-    static func sanitize(_ raw: String) -> String {
+    static func sanitize(_ raw: String, original: String? = nil) -> String {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         text = strippingCodeFence(text)
         text = strippingEchoedSourceTags(text)
-        text = strippingLeadingPreamble(text)
-        text = strippingWrappingQuotes(text)
+        text = strippingLeadingPreamble(text, original: original)
+        text = strippingWrappingQuotes(text, original: original)
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    // The openers a chat model reaches for. Matched only at the very start of a
-    // line that also reads like a preamble, never mid-text.
-    private static let preambleOpeners = [
-        "sure", "certainly", "of course", "here is", "here's", "here are",
-        "okay", "ok", "absolutely", "got it", "i've", "i have", "i rewrote",
-        "i edited", "the edited", "the rewritten", "revised text", "edited text",
-        "rewritten text", "no problem", "happy to"
-    ]
+    // Match a complete announcement about the edit. A sentence beginning
+    // "I have" or "Here are" can be the writer's own corrected heading.
+    private static func announcesEdit(_ line: String) -> Bool {
+        let normalized = line.lowercased().replacingOccurrences(of: "’", with: "'")
+        let announcement = #/
+            (?:(?:sure|certainly|of\ course|okay|ok|absolutely|got\ it|no\ problem|happy\ to\ help)[!,.\s]+)?
+            (?:(?:here\ is|here's|here\ are)\ )?
+            (?:
+                (?:i've|i\ have|i)\ (?:edited|rewritten|revised|corrected|rewrote)\ (?:the\ |your\ )?(?:text|message|draft)
+                |
+                (?:the\ |your\ )?
+                (?:
+                    (?:edited|rewritten|revised|corrected|updated|polished)\ (?:text|version|message|draft|paragraph|passage)
+                    | rewrite | edit | revision
+                )
+            ):
+            /#
+        return normalized.wholeMatch(of: announcement) != nil
+    }
 
     /// Drops a leading line that announces the edit. Requires the line to look
     /// like an announcement AND for real content to follow, so a writer's own
     /// "Dear John:" or "Summary:" heading survives when it is the whole point.
-    static func strippingLeadingPreamble(_ text: String) -> String {
+    static func strippingLeadingPreamble(_ text: String, original: String? = nil) -> String {
         let lines = text.components(separatedBy: "\n")
         guard lines.count >= 2 else { return text }
 
@@ -50,8 +61,12 @@ enum RewriteOutputSanitizer {
         // prose, not a label, no matter how it starts.
         guard first.count <= 80, first.hasSuffix(":") else { return text }
 
-        let lowered = first.lowercased()
-        guard preambleOpeners.contains(where: { lowered.hasPrefix($0) }) else { return text }
+        // Do not remove an existing heading when the body changes, even
+        // on a second validation pass after a model preamble was stripped.
+        if let original, original.prefix(while: { !$0.isNewline }).trimmingCharacters(in: .whitespaces) == first {
+            return text
+        }
+        guard announcesEdit(first) else { return text }
 
         let remainder = lines
             .dropFirst()
@@ -87,7 +102,7 @@ enum RewriteOutputSanitizer {
     /// Removes quotes the model wrapped the whole edit in. Only when they are
     /// balanced and the interior has no other quote of the same kind, so a
     /// legitimately quoted sentence is left alone.
-    static func strippingWrappingQuotes(_ text: String) -> String {
+    static func strippingWrappingQuotes(_ text: String, original: String? = nil) -> String {
         let pairs: [(Character, Character)] = [("\"", "\""), ("“", "”"), ("'", "'")]
         for (open, close) in pairs {
             guard
@@ -95,6 +110,9 @@ enum RewriteOutputSanitizer {
                 text.first == open,
                 text.last == close
             else { continue }
+            // If the writer already used these quotation marks, an edit to
+            // the sentence inside them must not turn it into unquoted prose.
+            if original?.first == open, original?.last == close { return text }
             let interior = String(text.dropFirst().dropLast())
             guard !interior.contains(open), !interior.contains(close) else { continue }
             return interior.trimmingCharacters(in: .whitespacesAndNewlines)

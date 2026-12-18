@@ -27,7 +27,7 @@ final class ReaderController: ObservableObject {
             guard isEnabled != oldValue else { return }
             Preferences.setReaderEnabled(isEnabled, to: defaults)
             if isEnabled {
-                hotkey.register(shortcut, in: .readSelection)
+                shortcutConflict = hotkey.register(shortcut, in: .readSelection)
                 if activity == .off { activity = .idle }
             } else {
                 stopSpeaking()
@@ -111,6 +111,22 @@ final class ReaderController: ObservableObject {
         OpenAITTSCatalog.voices(compatibleWithModel: openAITTSModelID)
     }
 
+    var voiceLabel: String {
+        switch speechProvider {
+        case .appleOnDevice:
+            voiceEntries.first(where: { $0.voice.identifier == voiceIdentifier })?.voice.name ?? "System default"
+        case .openAI:
+            openAIVoiceOptions.first(where: { $0.id == openAIVoiceID })?.title ?? openAIVoiceID
+        }
+    }
+
+    var speedLabel: String {
+        let relative = speechProvider.isLocal
+            ? rate / Preferences.defaultReaderRate
+            : ReaderVoiceCatalog.openAISpeed(fromReaderRate: rate)
+        return relative.formatted(.number.precision(.fractionLength(0...2))) + "×"
+    }
+
     var selectedOpenAIModelDetail: String {
         openAIModels.first(where: { $0.id == openAITTSModelID })?.detail
             ?? OpenAITTSCatalog.detail(forModelID: openAITTSModelID)
@@ -178,7 +194,7 @@ final class ReaderController: ObservableObject {
             }
         }
         if enabled {
-            hotkey.register(savedShortcut, in: .readSelection)
+            shortcutConflict = hotkey.register(savedShortcut, in: .readSelection)
         }
         NotificationCenter.default.addObserver(
             forName: .capsShortcutsSettingsDidChange,
@@ -193,10 +209,12 @@ final class ReaderController: ObservableObject {
 
     private func reloadShortcutFromPreferences() {
         let updated = Preferences.readerShortcut(from: defaults)
-        shortcut = updated
-        if isEnabled {
-            hotkey.register(updated, in: .readSelection)
+        if isEnabled, let failure = hotkey.register(updated, in: .readSelection) {
+            shortcutConflict = failure
+            return
         }
+        shortcutConflict = nil
+        shortcut = updated
     }
 
     func setEnabled(_ enabled: Bool) {
@@ -222,16 +240,21 @@ final class ReaderController: ObservableObject {
         voiceIdentifier = preferred
     }
 
+    private var catalogRequestID: UUID?
+
     func refreshOpenAITTSCatalog() {
-        guard isRefreshingOpenAICatalog == false else { return }
+        // A response from the previous endpoint must not change a newer selection.
+        let requestID = UUID()
+        catalogRequestID = requestID
         isRefreshingOpenAICatalog = true
         openAICatalogStatus = openAIKeyPresent()
-            ? "Checking model availability with OpenAI…"
+            ? "Checking model availability with \(OpenAIEndpoint.destinationName(from: defaults))…"
             : "Voices come from OpenAI’s documented catalog. Add an API key to check model availability."
 
         Task { @MainActor [weak self] in
             guard let self else { return }
             let snapshot = await OpenAITTSCatalogClient.fetch()
+            guard self.catalogRequestID == requestID else { return }
             self.applyOpenAICatalog(snapshot)
             self.isRefreshingOpenAICatalog = false
         }
@@ -255,7 +278,7 @@ final class ReaderController: ObservableObject {
         if let errorMessage = snapshot.errorMessage, snapshot.modelsFromAPI == false {
             openAICatalogStatus = errorMessage
         } else if snapshot.modelsFromAPI {
-            openAICatalogStatus = "Confirmed \(snapshot.models.count) available TTS model\(snapshot.models.count == 1 ? "" : "s") with OpenAI. Voice names use OpenAI’s documented catalog."
+            openAICatalogStatus = "Confirmed \(snapshot.models.count) available TTS model\(snapshot.models.count == 1 ? "" : "s") with \(OpenAIEndpoint.destinationName(from: defaults)). Voice names use OpenAI’s documented catalog."
         } else {
             openAICatalogStatus = "Showing OpenAI’s documented voice catalog and fallback models."
         }
@@ -278,12 +301,13 @@ final class ReaderController: ObservableObject {
 
     func recordShortcut(_ newShortcut: GlobalShortcut) {
         guard let conflict = Self.conflict(for: newShortcut, defaults: defaults) else {
+            if isEnabled, let failure = hotkey.register(newShortcut, in: .readSelection) {
+                shortcutConflict = failure
+                return
+            }
             shortcutConflict = nil
             shortcut = newShortcut
             Preferences.saveReaderShortcut(newShortcut, to: defaults)
-            if isEnabled {
-                hotkey.register(newShortcut, in: .readSelection)
-            }
             return
         }
         shortcutConflict = conflict
@@ -353,7 +377,19 @@ final class ReaderController: ObservableObject {
     }
 
     private func readCurrentSource() async {
-        let source = await textProvider.currentSource()
+        // Reserve the operation before the first suspension. Escape, a second
+        // press, a provider change or disabling Reader invalidates this lookup.
+        pipelineGeneration &+= 1
+        let generation = pipelineGeneration
+        activity = .processing
+        installEscapeMonitors()
+        let source = await textProvider.currentSource {
+            self.pipelineGeneration == generation && self.isEnabled && !Task.isCancelled
+        }
+        guard generation == pipelineGeneration else { return }
+        finishReading()
+        guard isEnabled, !Task.isCancelled else { return }
+
         switch source {
         case .secureField:
             DebugLog.log("reader blocked: secure field", at: .quiet)

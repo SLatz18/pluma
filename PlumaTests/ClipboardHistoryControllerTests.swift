@@ -234,19 +234,12 @@ final class ClipboardHistoryControllerTests: XCTestCase {
         )
     }
 
-    /// Spotlight is always resident, so the live probe must be false while it
-    /// is closed — otherwise ⌘Space is skipped and a stray ⌘4 lands in
-    /// whatever app has focus. This is the measured-safe direction.
-    ///
-    /// Environmental precondition: Spotlight must not be open while the suite
-    /// runs. That is the normal case for a test run and the assertion is worth
-    /// the exposure, since this is the only check that exercises the real
-    /// `CGWindowListCopyWindowInfo` path end to end.
+    /// A closed Spotlight may be resident or absent. Neither is a reason
+    /// to send the follow-up shortcut to the foreground application.
     func testLiveProbeIsFalseWhileSpotlightIsClosed() {
-        XCTAssertNotNil(
-            SpotlightPresence.spotlightProcessIdentifier(),
-            "com.apple.Spotlight is expected to be resident on macOS 26"
-        )
+        if let pid = SpotlightPresence.spotlightProcessIdentifier() {
+            XCTAssertFalse(SpotlightPresence.hasOnScreenPanel(ownedBy: pid))
+        }
         XCTAssertFalse(SpotlightPresence().isSpotlightOnScreen())
     }
 
@@ -300,6 +293,60 @@ final class ClipboardHistoryControllerTests: XCTestCase {
             from: defaults
         )
         XCTAssertEqual(message, "⇪4 is already used by Clipboard History.")
+    }
+
+    @MainActor
+    func testSavedHistoryChordReplacesDefaultInRegistrationAndConflicts() {
+        let chord = GlobalShortcut(keyCode: UInt32(kVK_ANSI_H),
+                                   carbonModifiers: UInt32(controlKey | optionKey), display: "⌃⌥H")
+        defaults.set(Int(chord.keyCode), forKey: "pluma.historyShortcut.keyCode")
+        defaults.set(Int(chord.carbonModifiers), forKey: "pluma.historyShortcut.modifiers")
+        defaults.set(chord.display, forKey: "pluma.historyShortcut.display")
+        let controller = ClipboardHistoryController(defaults: defaults)
+        XCTAssertEqual(controller.currentShortcut(), chord)
+        XCTAssertNotNil(Preferences.conflictMessage(for: chord, from: defaults))
+        XCTAssertNil(Preferences.conflictMessage(for: .clipboardHistoryDefault, from: defaults))
+        Preferences.setCapsChordIncludesShift(true, to: defaults)
+        XCTAssertEqual(controller.currentShortcut(), chord)
+    }
+
+    @MainActor
+    func testRecordingHistoryValidatesBeforeReplacingTheLiveShortcut() {
+        var requests: [GlobalShortcut] = []
+        let controller = ClipboardHistoryController(defaults: defaults) { shortcut in
+            requests.append(shortcut)
+            return requests.count == 1 ? nil : "Unavailable"
+        }
+        for reserved in [kVK_ANSI_4, kVK_Space] {
+            controller.recordShortcut(.init(keyCode: UInt32(reserved), carbonModifiers: UInt32(cmdKey), display: "Reserved"))
+            XCTAssertNotNil(controller.shortcutConflict)
+        }
+        controller.recordShortcut(.dictationDefault)
+        XCTAssertNotNil(controller.shortcutConflict)
+        XCTAssertTrue(requests.isEmpty)
+        let chord = GlobalShortcut(keyCode: UInt32(kVK_ANSI_H),
+                                   carbonModifiers: GlobalShortcut.default.carbonModifiers, display: "⇪H")
+        controller.recordShortcut(chord)
+        XCTAssertEqual(requests, [chord])
+        XCTAssertNil(controller.shortcutConflict)
+        controller.recordShortcut(.clipboardHistoryDefault)
+        XCTAssertEqual(controller.shortcutConflict, "Unavailable")
+        XCTAssertEqual(controller.shortcut, chord)
+        XCTAssertEqual(Preferences.historyShortcut(from: defaults), chord)
+        Preferences.setCapsChordIncludesShift(true, to: defaults)
+        XCTAssertEqual(controller.currentShortcut(), chord.aligningCapsChord(includesShift: true))
+    }
+
+    @MainActor
+    func testTapDurationPersistsAndClampsWithoutEnablingCaps() {
+        let caps = CapsLockExpander(defaults: defaults)
+        XCTAssertEqual(caps.tapThreshold, 0.3)
+        for (value, expected) in [(0.10, 0.15), (0.45, 0.45), (1.0, 0.6)] {
+            caps.setTapThreshold(value)
+            XCTAssertEqual(caps.tapThreshold, expected)
+            XCTAssertEqual(Preferences.capsTapThreshold(from: defaults), expected)
+        }
+        XCTAssertFalse(Preferences.capsShortcutsEnabled(from: defaults))
     }
 
     // MARK: - The test-host guard

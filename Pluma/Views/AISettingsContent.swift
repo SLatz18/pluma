@@ -1,5 +1,165 @@
 import SwiftUI
 
+protocol CloudEngineChoice: CaseIterable, Hashable {
+    static var openAI: Self { get }
+    var title: String { get }
+}
+
+extension DictationProviderChoice: CloudEngineChoice {}
+extension CleanupProviderChoice: CloudEngineChoice {}
+extension ReaderSpeechProviderChoice: CloudEngineChoice {}
+
+struct CloudEnginePicker<Choice: CloudEngineChoice>: View {
+    let title: String
+    @Binding var selection: Choice
+    @EnvironmentObject private var credentials: OpenAICredentials
+
+    var body: some View {
+        Picker(title, selection: $selection) {
+            ForEach(Array(Choice.allCases), id: \.self) { choice in
+                Text(choice == .openAI ? credentials.cloudTitle : choice.title)
+                    .tag(choice)
+                    .disabled(choice == .openAI && !credentials.isEndpointEntryValid)
+            }
+        }
+        .labelsHidden()
+    }
+}
+
+private struct OllamaModelPicker: View {
+    @EnvironmentObject private var model: RewriteViewModel
+
+    var body: some View {
+        let selection = Binding(get: { model.ollamaModel }, set: { model.setOllamaModel($0) })
+        Group {
+            if model.availableOllamaModels.isEmpty {
+                TextField("Ollama model", text: selection)
+                    .textFieldStyle(.roundedBorder)
+            } else {
+                Picker("Ollama model", selection: selection) {
+                    ForEach(model.ollamaModelOptions, id: \.self) { name in
+                        Text(model.availableOllamaModels.contains(name) ? name : "\(name) (not installed)")
+                            .tag(name)
+                    }
+                }
+                .labelsHidden()
+            }
+        }
+        .frame(width: DS.Control.providerWidth)
+        .help("Shared by writing and speech cleanup. \(model.ollamaModel)")
+    }
+}
+
+struct CleanupModelControl: View {
+    @EnvironmentObject private var dictation: DictationController
+    @EnvironmentObject private var model: RewriteViewModel
+
+    var body: some View {
+        switch dictation.cleanupProvider {
+        case .appleOnDevice:
+            EmptyView()
+        case .ollama:
+            OllamaModelPicker()
+                .task { await model.refreshCleanupModels() }
+        case .openAI:
+            Picker("Cleanup model", selection: $dictation.openAIModel) {
+                ForEach(OpenAIChatModel.allCases) { option in
+                    Text(option.title).tag(option)
+                }
+            }
+            .labelsHidden()
+            .frame(width: DS.Control.providerWidth)
+        }
+    }
+}
+
+/// Advanced AI settings and the three tool pages share one writing provider.
+private struct WritingEnginePicker: View {
+    let title: String
+    @EnvironmentObject private var model: RewriteViewModel
+
+    var body: some View {
+        Picker(title, selection: Binding(
+            get: { model.provider },
+            set: { model.selectProvider($0) }
+        )) {
+            ForEach(RewriteProviderChoice.allCases) { provider in
+                Label(provider.title, systemImage: provider.symbolName)
+                    .tag(provider)
+            }
+        }
+        .labelsHidden()
+        .frame(width: DS.Control.providerWidth)
+    }
+}
+
+struct CompactWritingEngine: View {
+    let page: MainPage
+
+    private var title: String { page == .reader ? "Summary engine" : "Writing engine" }
+
+    private var sharedWith: String {
+        switch page {
+        case .rewrite: "Also used for Autocomplete and Reader summaries."
+        case .autocomplete: "Also used for Rewrite and Reader summaries."
+        default: "Also used for Rewrite and Autocomplete."
+        }
+    }
+
+    private var returnFocus: NavigationFocus? {
+        switch page {
+        case .rewrite: .rewriteModel
+        case .reader: .readerListening
+        default: nil
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: DS.Spacing.medium) {
+            Image(systemName: "sparkles")
+                .foregroundStyle(DS.Compact.accent)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: DS.Spacing.xSmall) {
+                Text(title).font(.body.weight(.medium))
+                Text(sharedWith).font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+            WritingEnginePicker(title: title)
+                .accessibilityHint(sharedWith)
+                .accessibilityIdentifier("compact-\(page.rawValue)-writing-engine")
+            CompactModelSettingsLink(page: page, returnFocus: returnFocus)
+        }
+    }
+}
+
+struct CompactModelSettingsLink: View {
+    let page: MainPage
+    let returnFocus: NavigationFocus?
+
+    var body: some View {
+        Button {
+            MainNavigation.shared.navigate(
+                to: .ai,
+                returningTo: page,
+                returnFocus: returnFocus
+            )
+        } label: {
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.medium))
+                .frame(width: 30, height: 29)
+                .background(.white.opacity(0.035), in: Capsule())
+                .overlay(Capsule().strokeBorder(DS.Compact.border))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(DS.Compact.accent)
+        .help("Manage AI settings and models")
+        .accessibilityLabel("Manage AI settings and models")
+        .accessibilityIdentifier("compact-\(page.rawValue)-model-settings")
+    }
+}
+
 /// The editable control center for choices that determine which AI service a
 /// feature calls. Every picker binds to the owning feature controller; this
 /// view does not mirror selections into local state.
@@ -41,7 +201,7 @@ struct AISettingsContent: View {
     private var cloudAccessSection: some View {
         DSSection(
             "Cloud access",
-            detail: "One key and one endpoint serve every cloud feature: transcription, cleanup, and speech. OpenAI is the default; point it at any OpenAI-compatible endpoint instead. pluma never displays the key again.",
+            detail: "Transcription, cleanup, replies and speech share one endpoint and API key. Pluma never shows the saved key.",
             identifier: NavigationFocus.aiOpenAIKey.scrollTarget
         ) {
             VStack(spacing: 0) {
@@ -66,7 +226,7 @@ struct AISettingsContent: View {
                 if credentials.useCustomEndpoint {
                     HStack(spacing: DS.Spacing.small) {
                         if !credentials.isEndpointEntryValid {
-                            DSBadge(text: "Needs https", tone: .attention, systemImage: "exclamationmark.triangle")
+                            DSBadge(text: "Enter an HTTPS URL", tone: .attention, systemImage: "exclamationmark.triangle")
                         }
                         TextField(
                             "https://example.com/openai/v1",
@@ -124,7 +284,7 @@ struct AISettingsContent: View {
                         .buttonStyle(.borderedProminent)
                         .disabled(
                             keyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                || credentials.state == .checking
+                                || credentials.state == .checking || !credentials.isEndpointEntryValid
                         )
                         if credentials.hasKey {
                             Button("Cancel") {
@@ -164,37 +324,19 @@ struct AISettingsContent: View {
     private var writingSection: some View {
         DSSection(
             "Writing and Reader summaries",
-            detail: "Rewrite, Autocomplete, and Reader summaries share this engine. OpenAI is not offered here because pluma has no OpenAI writing provider.",
+            detail: "Rewrite, Autocomplete and Reader summaries share Apple Intelligence or a local Ollama model.",
             identifier: NavigationFocus.aiWriting.scrollTarget
         ) {
             VStack(spacing: 0) {
                 DSSettingRow("Engine") {
-                    Picker("Writing engine", selection: writingProviderBinding) {
-                        ForEach(RewriteProviderChoice.allCases) { provider in
-                            Label(provider.title, systemImage: provider.symbolName)
-                                .tag(provider)
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(width: DS.Control.providerWidth)
-                    .accessibilityIdentifier("ai-writing-engine")
+                    WritingEnginePicker(title: "Writing engine")
+                        .accessibilityIdentifier("ai-writing-engine")
                 }
 
                 if model.provider == .ollama {
                     DSRowDivider()
-                    DSSettingRow("Model") {
-                        if model.availableOllamaModels.isEmpty {
-                            TextField("Ollama model", text: writingOllamaModelBinding)
-                                .frame(width: DS.Control.providerWidth)
-                        } else {
-                            Picker("Ollama model", selection: writingOllamaModelBinding) {
-                                ForEach(model.ollamaModelOptions, id: \.self) { name in
-                                    Text(name).tag(name)
-                                }
-                            }
-                            .labelsHidden()
-                            .frame(width: DS.Control.providerWidth)
-                        }
+                    DSSettingRow("Model", detail: "Shared with speech cleanup when it uses Ollama.") {
+                        OllamaModelPicker()
                     }
                 }
 
@@ -218,7 +360,7 @@ struct AISettingsContent: View {
                         Button("Rewrite") {
                             openFeature(.rewrite, focus: .rewriteModel, returnFocus: .aiWriting)
                         }
-                        Button("Listening mode") {
+                        Button("Reader") {
                             openFeature(.reader, focus: .readerListening, returnFocus: .aiWriting)
                         }
                     }
@@ -239,21 +381,17 @@ struct AISettingsContent: View {
                 subsectionLabel("Transcription")
                 DSRowDivider()
                 DSSettingRow("Engine", detail: dictation.provider.detail) {
-                    Picker("Transcription engine", selection: $dictation.provider) {
-                        ForEach(DictationProviderChoice.allCases) { provider in
-                            Text(provider.title).tag(provider)
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(width: DS.Control.providerWidth)
-                    .accessibilityIdentifier("ai-dictation-transcription-engine")
+                    CloudEnginePicker(title: "Transcription engine", selection: $dictation.provider)
+                        .frame(width: DS.Control.providerWidth)
+                        .disabled(dictation.activity == .listening || dictation.activity == .tidying)
+                        .accessibilityIdentifier("ai-dictation-transcription-engine")
                 }
 
                 DSRowDivider()
-                DSSettingRow("Model", detail: "Fixed until pluma supports another transcription model.") {
+                DSSettingRow("Model", detail: "The transcription engine determines the model.") {
                     DSBadge(
                         text: dictation.provider == .openAI
-                            ? "gpt-live-transcribe"
+                            ? OpenAITranscriptionEngine.liveModel
                             : "Apple Speech",
                         systemImage: "waveform"
                     )
@@ -273,20 +411,17 @@ struct AISettingsContent: View {
                 subsectionLabel("Cleanup and draft replies")
                 DSRowDivider()
                 DSSettingRow("Engine", detail: dictation.cleanupProvider.detail) {
-                    Picker("Cleanup engine", selection: $dictation.cleanupProvider) {
-                        ForEach(CleanupProviderChoice.allCases) { provider in
-                            Text(provider.title).tag(provider)
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(width: DS.Control.providerWidth)
-                    .accessibilityIdentifier("ai-dictation-cleanup-engine")
+                    CloudEnginePicker(title: "Cleanup engine", selection: $dictation.cleanupProvider)
+                        .frame(width: DS.Control.providerWidth)
+                        .disabled(dictation.activity == .listening || dictation.activity == .tidying)
+                        .accessibilityIdentifier("ai-dictation-cleanup-engine")
                 }
 
                 if dictation.cleanupProvider != .appleOnDevice {
                     DSRowDivider()
-                    DSSettingRow("Model") {
-                        cleanupModelControl
+                    DSSettingRow("Model", detail: dictation.cleanupProvider == .ollama ? "Shared with writing when it uses Ollama." : nil) {
+                        CleanupModelControl()
+                            .disabled(dictation.activity == .listening || dictation.activity == .tidying)
                     }
                 }
 
@@ -320,25 +455,20 @@ struct AISettingsContent: View {
     private var readerSection: some View {
         DSSection(
             "Reader speech",
-            detail: "Reader’s summary engine is above; these controls choose how the final text is spoken.",
+            detail: "Choose how to speak the final text. Summaries use the writing engine.",
             identifier: NavigationFocus.aiReader.scrollTarget
         ) {
             VStack(spacing: 0) {
                 DSSettingRow("Engine", detail: reader.speechProvider.detail) {
-                    Picker("Speech engine", selection: $reader.speechProvider) {
-                        ForEach(ReaderSpeechProviderChoice.allCases) { provider in
-                            Text(provider.title).tag(provider)
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(width: DS.Control.providerWidth)
-                    .accessibilityIdentifier("ai-reader-speech-engine")
+                    CloudEnginePicker(title: "Speech engine", selection: $reader.speechProvider)
+                        .frame(width: DS.Control.providerWidth)
+                        .accessibilityIdentifier("ai-reader-speech-engine")
                 }
 
                 if reader.speechProvider == .openAI {
                     DSRowDivider()
                     DSSettingRow("Model", detail: reader.selectedOpenAIModelDetail) {
-                        Picker("OpenAI TTS model", selection: $reader.openAITTSModelID) {
+                        Picker("Speech model", selection: $reader.openAITTSModelID) {
                             ForEach(reader.openAIModels) { option in
                                 Text(option.title).tag(option.id)
                             }
@@ -348,7 +478,7 @@ struct AISettingsContent: View {
                         modelRefreshButton(
                             help: "Re-query available TTS models from the endpoint. The voice list updates to match the selected model.",
                             isRefreshing: reader.isRefreshingOpenAICatalog,
-                            isEnabled: credentials.hasKey
+                            isEnabled: credentials.hasKey && credentials.isEndpointEntryValid
                         ) {
                             reader.refreshOpenAITTSCatalog()
                         }
@@ -359,7 +489,7 @@ struct AISettingsContent: View {
                 DSSettingRow(
                     "Voice",
                     detail: reader.speechProvider == .openAI
-                        ? "From the documented catalog, filtered to voices the selected model supports — no endpoint lists voices."
+                        ? "Voices supported by the selected model."
                         : nil
                 ) {
                     readerVoiceControl
@@ -382,7 +512,7 @@ struct AISettingsContent: View {
                             reader.previewVoice()
                         }
                     }
-                    .disabled(reader.speechProvider == .openAI && !credentials.hasKey)
+                    .disabled(!reader.isSpeaking && reader.speechProvider == .openAI && (!credentials.hasKey || !credentials.isEndpointEntryValid))
                     .accessibilityIdentifier("ai-preview-reader-voice")
                 }
 
@@ -409,34 +539,6 @@ struct AISettingsContent: View {
     }
 
 
-    private var writingProviderBinding: Binding<RewriteProviderChoice> {
-        Binding(get: { model.provider }, set: { model.selectProvider($0) })
-    }
-
-    private var writingOllamaModelBinding: Binding<String> {
-        Binding(get: { model.ollamaModel }, set: { model.setOllamaModel($0) })
-    }
-
-    @ViewBuilder
-    private var cleanupModelControl: some View {
-        switch dictation.cleanupProvider {
-        case .appleOnDevice:
-            EmptyView()
-        case .ollama:
-            TextField("Ollama model", text: $dictation.ollamaModel)
-                .textFieldStyle(.roundedBorder)
-                .frame(width: DS.Control.providerWidth)
-        case .openAI:
-            Picker("OpenAI cleanup model", selection: $dictation.openAIModel) {
-                ForEach(OpenAIChatModel.allCases) { option in
-                    Text(option.title).tag(option)
-                }
-            }
-            .labelsHidden()
-            .frame(width: DS.Control.providerWidth)
-        }
-    }
-
     @ViewBuilder
     private var readerVoiceControl: some View {
         switch reader.speechProvider {
@@ -446,7 +548,8 @@ struct AISettingsContent: View {
                 ForEach(reader.voiceSections, id: \.tier) { section in
                     Section(section.title) {
                         ForEach(section.voices, id: \.identifier) { voice in
-                            Text(voice.name).tag(voice.identifier)
+                            Text(ReaderVoiceCatalog.pickerLabel(name: voice.name, languageCode: voice.language))
+                                .tag(voice.identifier)
                         }
                     }
                 }
@@ -454,7 +557,7 @@ struct AISettingsContent: View {
             .labelsHidden()
             .frame(width: 220)
         case .openAI:
-            Picker("OpenAI voice", selection: $reader.openAIVoiceID) {
+            Picker("Cloud voice", selection: $reader.openAIVoiceID) {
                 ForEach(reader.openAIVoiceOptions) { option in
                     Text(option.title).tag(option.id)
                 }
@@ -487,7 +590,7 @@ struct AISettingsContent: View {
     private var readerDataPathText: String {
         switch reader.speechProvider {
         case .appleOnDevice: "On device"
-        case .openAI: credentials.isEndpointCustom ? "Text to your endpoint" : "Text to OpenAI"
+        case .openAI: "Text to \(OpenAIEndpoint.destinationName())"
         }
     }
 
@@ -542,7 +645,7 @@ struct AISettingsContent: View {
 
     private func refreshCredentialDependents() {
         Task { await dictation.prepare() }
-        reader.refreshOpenAITTSCatalog()
+        if reader.speechProvider == .openAI { reader.refreshOpenAITTSCatalog() }
     }
 
     private func openFeature(

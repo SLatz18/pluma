@@ -2,6 +2,9 @@ import Carbon.HIToolbox
 import Foundation
 
 enum Preferences {
+    /// Opt in to the original split view. Absence of the key selects Compact.
+    static let classicSidebarKey = "pluma.useClassicSidebar"
+
     static let providerKey = "pluma.provider"
     static let intentKey = "pluma.intent"
     static let ollamaModelKey = "pluma.ollamaModel"
@@ -23,7 +26,15 @@ enum Preferences {
     static let clipboardShortcutKeyCodeKey = "pluma.clipboardShortcut.keyCode"
     static let clipboardShortcutModifiersKey = "pluma.clipboardShortcut.modifiers"
     static let clipboardShortcutDisplayKey = "pluma.clipboardShortcut.display"
+    static let historyShortcutKeyCodeKey = "pluma.historyShortcut.keyCode"
+    static let historyShortcutModifiersKey = "pluma.historyShortcut.modifiers"
+    static let historyShortcutDisplayKey = "pluma.historyShortcut.display"
     static let readerEnabledKey = "pluma.readerEnabled"
+    /// True from the moment the user starts the permission guide until it
+    /// finishes or is dismissed, so a restart in the middle resumes it.
+    static let permissionGuideInProgressKey = "pluma.permissionGuideInProgress"
+    /// The one-time offer to open setup on a first launch that is missing access.
+    static let permissionGuideOfferedKey = "pluma.permissionGuideOffered"
     static let readerShortcutKeyCodeKey = "pluma.readerShortcut.keyCode"
     static let readerShortcutModifiersKey = "pluma.readerShortcut.modifiers"
     static let readerShortcutDisplayKey = "pluma.readerShortcut.display"
@@ -38,7 +49,9 @@ enum Preferences {
     static let openAIKeySavedAtKey = "pluma.openAIKeySavedAt"
     static let developerModeEnabledKey = "pluma.developerModeEnabled"
     static let logLevelKey = "pluma.logLevel"
-    static let inlineSuggestionsKey = "pluma.inlineSuggestions"
+    static let inlineSuggestionsKey = "pluma.inlineSuggestions" // legacy shared preference
+    static let inlineDictationKey = "pluma.inlineDictation"
+    static let inlineCompletionsKey = "pluma.inlineCompletions"
     static let spellCorrectionEnabledKey = "pluma.spellCorrectionEnabled"
     static let spellCorrectionEngineKey = "pluma.spellCorrectionEngine"
     static let spellMemoryEnabledKey = "pluma.spellMemoryEnabled"
@@ -61,6 +74,8 @@ enum Preferences {
     static let capsTapTogglesCapsLockKey = "pluma.capsTapTogglesCapsLock"
     /// Max Caps press duration still counted as a tap (seconds).
     static let capsTapThresholdKey = "pluma.capsTapThreshold"
+    /// Where status notices appear: at the notch (default) or near the caret.
+    static let statusPlacementKey = "pluma.statusPlacement"
 
     static func provider(from defaults: UserDefaults = .standard) -> RewriteProviderChoice {
         guard
@@ -280,18 +295,24 @@ enum Preferences {
         defaults.set(shortcut.display, forKey: draftShortcutDisplayKey)
     }
 
-    // Off by default: drawing the suggestion into the writer's own line needs the
-    // exact glyph origin, baseline, and font of the field it is landing in, and
-    // only well-behaved AppKit apps report all three. Everywhere else it is
-    // approximations stacked on approximations and it shows. The chip below the
-    // caret only needs to know roughly where the caret is, which every app
-    // manages, so that is what ships.
+    // This setting used to control both live transcripts and completions.
+    // Keep each writer's appearance until they change autocomplete separately.
+    static func inlineDictation(from defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: inlineDictationKey) as? Bool
+            ?? defaults.object(forKey: inlineSuggestionsKey) as? Bool ?? true
+    }
+
+    static func setInlineDictation(_ inline: Bool, to defaults: UserDefaults = .standard) {
+        defaults.set(inline, forKey: inlineDictationKey)
+    }
+
     static func inlineSuggestions(from defaults: UserDefaults = .standard) -> Bool {
-        defaults.bool(forKey: inlineSuggestionsKey)
+        defaults.object(forKey: inlineCompletionsKey) as? Bool
+            ?? defaults.object(forKey: inlineSuggestionsKey) as? Bool ?? true
     }
 
     static func setInlineSuggestions(_ inline: Bool, to defaults: UserDefaults = .standard) {
-        defaults.set(inline, forKey: inlineSuggestionsKey)
+        defaults.set(inline, forKey: inlineCompletionsKey)
     }
 
     // On by default: local NSSpellChecker only, and the chip already looks like
@@ -526,6 +547,22 @@ enum Preferences {
         defaults.set(enabled, forKey: readerEnabledKey)
     }
 
+    static func permissionGuideInProgress(from defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: permissionGuideInProgressKey)
+    }
+
+    static func setPermissionGuideInProgress(_ value: Bool, to defaults: UserDefaults = .standard) {
+        defaults.set(value, forKey: permissionGuideInProgressKey)
+    }
+
+    static func permissionGuideOffered(from defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: permissionGuideOfferedKey)
+    }
+
+    static func setPermissionGuideOffered(_ value: Bool, to defaults: UserDefaults = .standard) {
+        defaults.set(value, forKey: permissionGuideOfferedKey)
+    }
+
     static func readerShortcut(from defaults: UserDefaults = .standard) -> GlobalShortcut {
         guard
             defaults.object(forKey: readerShortcutKeyCodeKey) != nil,
@@ -572,6 +609,23 @@ enum Preferences {
 
     static func setReaderRate(_ rate: Double, to defaults: UserDefaults = .standard) {
         defaults.set(clampedReaderRate(rate), forKey: readerRateKey)
+    }
+
+    /// A saved preference wins over the bottom-center default.
+    static func statusPlacement(from defaults: UserDefaults = .standard) -> StatusPlacement {
+        guard
+            let rawValue = defaults.string(forKey: statusPlacementKey),
+            let placement = StatusPlacement(rawValue: rawValue)
+        else {
+            return .defaultPlacement
+        }
+        return placement
+    }
+
+    static func setStatusPlacement(
+        _ placement: StatusPlacement, to defaults: UserDefaults = .standard
+    ) {
+        defaults.set(placement.rawValue, forKey: statusPlacementKey)
     }
 
     static func readerDeliveryMode(
@@ -717,6 +771,25 @@ enum Preferences {
         defaults.removeObject(forKey: "pluma.customTTSKeySavedAt")
     }
 
+    /// Always align history to the active Caps modifiers, including custom chords.
+    static func historyShortcut(from defaults: UserDefaults = .standard) -> GlobalShortcut {
+        var shortcut = GlobalShortcut.clipboardHistoryDefault
+        if let key = defaults.object(forKey: historyShortcutKeyCodeKey) as? Int,
+           let code = UInt16(exactly: key),
+           let mask = UInt32(exactly: defaults.integer(forKey: historyShortcutModifiersKey)), mask != 0,
+           let display = defaults.string(forKey: historyShortcutDisplayKey), !display.isEmpty {
+            let saved = GlobalShortcut(keyCode: UInt32(code), carbonModifiers: mask, display: display)
+            if !saved.isSpotlightHistorySequenceKey { shortcut = saved }
+        }
+        return shortcut.aligningCapsChord(includesShift: capsChordIncludesShift(from: defaults))
+    }
+
+    static func saveHistoryShortcut(_ shortcut: GlobalShortcut, to defaults: UserDefaults = .standard) {
+        defaults.set(Int(shortcut.keyCode), forKey: historyShortcutKeyCodeKey)
+        defaults.set(Int(shortcut.carbonModifiers), forKey: historyShortcutModifiersKey)
+        defaults.set(shortcut.display, forKey: historyShortcutDisplayKey)
+    }
+
     /// Carbon refuses the same chord twice in one process, so a collision would
     /// leave one feature silently dead. `ignoring` is the slot being recorded.
     enum ShortcutOccupant: String {
@@ -739,17 +812,7 @@ enum Preferences {
             (.clipboard, clipboardShortcut(from: defaults)),
             (.reader, readerShortcut(from: defaults)),
             (.draftReply, draftShortcut(from: defaults)),
-            // Not stored in defaults — clipboard history is hardcoded to ⇪4.
-            // It still has to appear here: Carbon refuses a duplicate chord,
-            // so recording ⇪4 for another feature would silently kill one of
-            // the two. Aligned to the live Caps chord so the check matches
-            // what actually gets registered.
-            (
-                .clipboardHistory,
-                GlobalShortcut.clipboardHistoryDefault.aligningCapsChord(
-                    includesShift: capsChordIncludesShift(from: defaults)
-                )
-            )
+            (.clipboardHistory, historyShortcut(from: defaults))
         ]
         for (occupant, existing) in occupants {
             if occupant == ignoring { continue }

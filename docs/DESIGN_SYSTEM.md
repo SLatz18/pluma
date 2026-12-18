@@ -27,12 +27,21 @@ size, locally constructed card, badge, or pill in a user-facing view.
 Feature pages use `DSFeaturePage`, which supplies the shared header and
 WHEN → THEN → RESULT flow. Put feature-specific controls below it.
 
-There is one window and one navigation. Settings are ordinary sidebar pages
-(General, AI, Writing, Privacy — a "Settings" sidebar group rendered by
-`SettingsPageView`), not a second window; ⌘, and the menu bar's Settings…
-select the General page. Shared AI, context, style, and privacy settings
-appear once on those pages and are referenced from features with
-`DSSharedSettingLink`, which navigates the sidebar to the page it names.
+Both layouts use one window and `MainNavigation`. In Compact, the gear,
+⌘, and the menu bar's Settings… open Settings directly in the same frame.
+Keep the five tool tabs visible and the gear highlighted. Done, Escape and
+the active gear return to the last tool. Keep the header fixed while the
+content scrolls. AI & models, Writing & style, Keyboard, Privacy & permissions
+and Developer expand in place, one at a time. The gear opens with all five
+collapsed. Classic retains its General, AI, Writing and Privacy sidebar pages.
+Its layout flag lives under Developer mode in Compact.
+
+Keep feature controls on the tool that uses them. Autocomplete and Dictation
+link to one set of shared controls in Writing & style. Their popup and inline
+choices are independent. The Overview header links to AI & models and its
+permissions row opens Privacy & permissions. Use the same engine pickers on
+each tool and in AI & models. Label the cloud choice with the selected service,
+and disable it while a custom address is invalid.
 
 The AI page is the one control center for every engine, model, voice, data-path
 badge, and shared OpenAI credential. It binds directly to each owning feature
@@ -64,8 +73,9 @@ buttons are valid exceptions when they are not restyled into a new visual
 component. The hidden Developer page is intentionally utilitarian and exempt.
 
 Non-activating overlays that must remain outside SwiftUI's display cycle are a
-documented AppKit exception. The autocomplete pill and rewrite-feedback HUD may
-use `NSPanel`, `NSVisualEffectView`, and native AppKit controls because hosting
+documented AppKit exception. The autocomplete pill, the notch HUD, and the
+rewrite-feedback HUD may use `NSPanel`, `NSVisualEffectView`,
+`NSGlassEffectView`, and native AppKit controls because hosting
 these transient surfaces in SwiftUI previously caused display-cycle constraint
 re-entry crashes. These overlays must still use semantic system colors and
 native controls, remain non-activating, and preserve keyboard and accessibility
@@ -73,6 +83,14 @@ behavior. Renderer-specific AppKit geometry and type metrics may remain local
 when they are not reusable by SwiftUI surfaces. Keep each exception explicitly
 allowlisted in `scripts/check-design-system.sh` so new AppKit visual primitives
 still fail CI.
+
+### Where status lives
+
+Use `OverlayPresentation.status(...)` for progress, listening, permission
+requests and failure notices. `SuggestionOverlayController` defaults to
+Bottom center. Status notices in Settings (General in Classic) also offers
+At the notch and Near the caret. Keep Autocomplete's Popup and Inline
+choices on its own page, independent of the Settings navigation.
 
 ## Review
 

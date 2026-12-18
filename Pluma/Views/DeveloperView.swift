@@ -5,6 +5,7 @@ import SwiftUI
 /// the consumer pages stay clean, and everything on it starts on `.onAppear`
 /// and stops on `.onDisappear` so it costs nothing when you are not looking.
 struct DeveloperView: View {
+    @Environment(\.compactWindow) private var compact
     @EnvironmentObject private var developer: DeveloperMode
     @EnvironmentObject private var dictation: DictationController
     @EnvironmentObject private var autocomplete: AutocompleteCoordinator
@@ -18,12 +19,18 @@ struct DeveloperView: View {
     @State private var didCopyDebugInfo = false
     @State private var conversationPreview: String?
     @State private var conversationCountdown: Int?
+    @State private var previewTask: Task<Void, Never>?
+
+    private var contextAvailable: Bool {
+        autocomplete.screenContextEnabled && autocomplete.conversationContextEnabled
+    }
 
     var body: some View {
         DSPage(
             title: "Developer",
             subtitle: "Diagnostics for the caret, the log, and transcription quality.",
-            eyebrow: "cheat code"
+            eyebrow: "cheat code",
+            showsCompactTitle: true
         ) {
             caretCard
             promptEditorCard
@@ -41,7 +48,11 @@ struct DeveloperView: View {
             inspector.start()
             log.start()
         }
+        .onChange(of: contextAvailable) { _, enabled in
+            if !enabled { clearContextPreview() }
+        }
         .onDisappear {
+            clearContextPreview()
             inspector.stop()
             log.stop()
         }
@@ -267,19 +278,21 @@ struct DeveloperView: View {
 
                 Divider()
 
-                DSToggleRow(
-                    title: "Use Apple Intelligence for spelling",
-                    detail: "On by default. Uses the on-device model with preceding words and grammar. Turn off to compare against the Mac spelling dictionary instead. Shares one Apple Intelligence session with rewrite and autocomplete.",
-                    isOn: Binding(
-                        get: { autocomplete.spellCorrectionEngine == .appleIntelligence },
-                        set: { on in
-                            autocomplete.spellCorrectionEngine = on ? .appleIntelligence : .dictionary
-                        }
-                    ),
-                    disabled: !autocomplete.spellCorrectionEnabled || !autocomplete.isPermissionGranted
-                )
+                if !compact {
+                    DSToggleRow(
+                        title: "Use Apple Intelligence for spelling",
+                        detail: "On by default. Uses the on-device model with preceding words and grammar. Turn off to compare against the Mac spelling dictionary instead. Shares one Apple Intelligence session with rewrite and autocomplete.",
+                        isOn: Binding(
+                            get: { autocomplete.spellCorrectionEngine == .appleIntelligence },
+                            set: { on in
+                                autocomplete.spellCorrectionEngine = on ? .appleIntelligence : .dictionary
+                            }
+                        ),
+                        disabled: !autocomplete.spellCorrectionEnabled || !autocomplete.isPermissionGranted
+                    )
 
-                Divider()
+                    Divider()
+                }
 
                 HStack {
                     Text(autocomplete.tuning == .standard ? "Shipped values" : "Changed from shipped")
@@ -372,7 +385,9 @@ struct DeveloperView: View {
                     symbol: "text.bubble",
                     tint: DS.Feature.dictation.color,
                     title: "Conversation context preview",
-                    detail: "See the thread text pluma extracts from the frontmost app — Accessibility first, OCR fallback."
+                    detail: contextAvailable
+                        ? "Preview text from the focused window using Accessibility or screen recognition."
+                        : "Turn on Screen context and Conversation awareness in Writing & style to preview a thread."
                 )
 
                 HStack(spacing: 10) {
@@ -382,7 +397,7 @@ struct DeveloperView: View {
                     ) {
                         captureConversationPreview()
                     }
-                    .disabled(conversationCountdown != nil)
+                    .disabled(conversationCountdown != nil || !contextAvailable)
 
                     Text("Click, then bring Slack, Mail, or Messages to the front.")
                         .font(DS.meta)
@@ -409,14 +424,25 @@ struct DeveloperView: View {
         }
     }
 
+    private func clearContextPreview() {
+        previewTask?.cancel()
+        previewTask = nil
+        conversationCountdown = nil
+        conversationPreview = nil
+    }
+
     private func captureConversationPreview() {
+        guard contextAvailable else { return }
+        clearContextPreview()
         conversationCountdown = 5
-        Task {
+        previewTask = Task {
             for remaining in stride(from: 4, through: 0, by: -1) {
                 try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled else { return }
                 conversationCountdown = remaining
             }
             let context = await ConversationContextProvider.capture()
+            guard !Task.isCancelled, contextAvailable else { return }
             conversationCountdown = nil
             if let context {
                 conversationPreview = "Source: \(context.source.rawValue)"
@@ -424,8 +450,8 @@ struct DeveloperView: View {
                     + " · \(context.text.count) chars\n\n"
                     + context.text
             } else {
-                conversationPreview = "Nothing captured. Another app must be frontmost, "
-                    + "and pluma needs Accessibility (or Screen Recording for the OCR fallback)."
+                conversationPreview = "No thread captured. Focus a text field in the conversation "
+                    + "and keep that window active. Pluma needs Accessibility access."
             }
         }
     }

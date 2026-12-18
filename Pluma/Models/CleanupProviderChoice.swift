@@ -23,7 +23,7 @@ enum CleanupProviderChoice: String, CaseIterable, Codable, Identifiable, Sendabl
         switch self {
         case .appleOnDevice: "Private, free, and roughly a 3B model."
         case .ollama: "Private and free, using whichever model you have pulled."
-        case .openAI: "Sends the transcript text to OpenAI."
+        case .openAI: "Sends the transcript text to \(OpenAIEndpoint.destinationName())."
         }
     }
 

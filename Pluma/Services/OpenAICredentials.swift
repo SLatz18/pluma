@@ -17,20 +17,33 @@ struct OpenAICredentialValidator: @unchecked Sendable {
     }
 
     func validate(apiKey: String) async -> OpenAICredentialValidation {
-        var request = URLRequest(url: OpenAIEndpoint.url("models"))
+        guard let url = try? OpenAIEndpoint.url("models") else {
+            return .unavailable(OpenAIEndpoint.InvalidAddress().localizedDescription)
+        }
+        var request = URLRequest(url: url)
         request.httpMethod = "GET"
         request.timeoutInterval = 15
         request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
 
         do {
-            let (_, response) = try await session.data(for: request)
+            let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse else {
-                return .unavailable("OpenAI returned an unexpected response.")
+                return .unavailable("The endpoint returned an unexpected response.")
             }
-            return Self.classify(statusCode: http.statusCode)
+            return Self.classify(statusCode: http.statusCode, data: data)
         } catch {
             return Self.classify(error: error)
         }
+    }
+
+    static func classify(statusCode: Int, data: Data) -> OpenAICredentialValidation {
+        let status = classify(statusCode: statusCode)
+        guard status == .valid else { return status }
+        // A sign-in page or reverse proxy may return a 200 HTML page.
+        guard (try? OpenAITTSCatalogClient.decodeModelIDs(data)) != nil else {
+            return .unavailable("The endpoint did not return a model list.")
+        }
+        return .valid
     }
 
     static func classify(statusCode: Int) -> OpenAICredentialValidation {
@@ -38,13 +51,13 @@ struct OpenAICredentialValidator: @unchecked Sendable {
         case 200..<300:
             .valid
         case 401, 403:
-            .invalid("OpenAI rejected this key. Check the key and its project access.")
+            .invalid("The endpoint rejected this key. Check the key and its project access.")
         case 429:
-            .unavailable("OpenAI accepted the request but rate limits or billing prevented a check.")
+            .unavailable("Rate limits or billing prevented the key check.")
         case 500..<600:
-            .unavailable("OpenAI is temporarily unavailable. The stored key was not changed.")
+            .unavailable("The endpoint is temporarily unavailable. The stored key was not changed.")
         default:
-            .unavailable("OpenAI could not validate the key (HTTP \(statusCode)).")
+            .unavailable("The endpoint could not validate the key (HTTP \(statusCode)).")
         }
     }
 
@@ -59,7 +72,7 @@ struct OpenAICredentialValidator: @unchecked Sendable {
             .internationalRoamingOff
         ]
         if let urlError = error as? URLError, offlineCodes.contains(urlError.code) {
-            return .offline("Couldn’t reach OpenAI. Check your connection; the stored key was not changed.")
+            return .offline("Couldn’t reach the endpoint. Check your connection. The stored key is unchanged.")
         }
         return .unavailable("Couldn’t check the key: \(error.localizedDescription)")
     }
@@ -91,13 +104,13 @@ enum OpenAICredentialState: Equatable, Sendable {
     var detail: String {
         switch self {
         case .missing:
-            "Add one key for OpenAI transcription, dictation cleanup, and Reader speech."
+            "Add a key for cloud transcription, cleanup, replies and speech."
         case .stored:
-            "Stored in Keychain. Check it before using an OpenAI feature."
+            "Stored in Keychain. Check it before using cloud features."
         case .checking:
-            "Validating with OpenAI without sending any user content."
+            "Checking the key without sending your text or audio."
         case .ready:
-            "The stored key is accepted by OpenAI."
+            "The selected endpoint accepted the key."
         case .invalid(let message),
              .offline(let message),
              .unavailable(let message),
@@ -126,6 +139,9 @@ final class OpenAICredentials: ObservableObject {
     @Published var endpointBaseURLString: String {
         didSet {
             guard endpointBaseURLString != oldValue else { return }
+            // Installations predating the switch inferred it from the URL.
+            // Clearing the field must not silently select the default service.
+            Preferences.setCloudUseCustomEndpoint(useCustomEndpoint, to: defaults)
             Preferences.setCloudBaseURLString(endpointBaseURLString, to: defaults)
             invalidateValidation()
             revision &+= 1
@@ -147,6 +163,8 @@ final class OpenAICredentials: ObservableObject {
     var isEndpointCustom: Bool {
         useCustomEndpoint && OpenAIEndpoint.validatedBaseURL(endpointBaseURLString) != nil
     }
+
+    var cloudTitle: String { useCustomEndpoint ? "Custom endpoint" : "OpenAI" }
 
     var isEndpointEntryValid: Bool {
         !useCustomEndpoint
@@ -241,6 +259,10 @@ final class OpenAICredentials: ObservableObject {
             state = .missing
             return
         }
+        guard isEndpointEntryValid else {
+            state = .unavailable(OpenAIEndpoint.InvalidAddress().localizedDescription)
+            return
+        }
         guard let key = keyProvider(), !key.isEmpty else {
             hasKey = hasStoredKey()
             state = hasKey
@@ -290,7 +312,12 @@ final class OpenAICredentials: ObservableObject {
         let arguments = ProcessInfo.processInfo.arguments
         guard let marker = arguments.firstIndex(of: "--pluma-ui-openai-state"),
               arguments.indices.contains(marker + 1)
-        else { return OpenAICredentials() }
+        else {
+            // A hosted window test can open AI settings without launch arguments.
+            // Never let its automatic validation read the installed app's key.
+            if PlumaApp.isRunningTests { return fixture(hasKey: false, state: .missing) }
+            return OpenAICredentials()
+        }
 
         switch arguments[marker + 1] {
         case "ready":

@@ -5,6 +5,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var serviceProvider: RewriteServiceProvider?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        guard !PlumaApp.isRunningTests else { return }
         let provider = RewriteServiceProvider()
         serviceProvider = provider
         NSApp.servicesProvider = provider
@@ -22,9 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // instance for the chord. Every other controller is a lazy
         // `@StateObject` that never gets built without a window, so this
         // singleton is the only hotkey owner that would reach a test host.
-        if !PlumaApp.isRunningTests {
-            ClipboardHistoryController.shared.start()
-        }
+        ClipboardHistoryController.shared.start()
 
         // Dock presence follows window visibility: LSUIElement starts us as an
         // accessory (menu bar only), a key window upgrades to .regular, and
@@ -44,6 +43,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             object: nil
         )
         updateActivationPolicy()
+
+        startPermissionSetup()
+    }
+
+    /// Keeps permission state fresh, resumes a guide a restart interrupted, and
+    /// on a first launch that is missing access opens the window where the
+    /// setup card is waiting — it never opens System Settings unasked.
+    private func startPermissionSetup() {
+        let center = PermissionCenter.shared
+        center.start()
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            Task { @MainActor in PermissionCenter.shared.refresh() }
+        }
+        Task { @MainActor [weak self] in
+            // Let the scenes and the Caps Lock expander finish starting first.
+            try? await Task.sleep(for: .milliseconds(1500))
+            center.refresh()
+            if Preferences.permissionGuideInProgress() {
+                PermissionGuideController.shared.resumeIfNeeded()
+            } else if center.hasMissingRequired, !Preferences.permissionGuideOffered() {
+                Preferences.setPermissionGuideOffered(true)
+                MainNavigation.shared.navigate(to: .overview)
+                self?.showMainWindow()
+            }
+        }
     }
 
     @objc private func windowVisibilityChanged(_ notification: Notification) {
@@ -65,12 +93,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(hasOpenWindow ? .regular : .accessory)
     }
 
+    // Launching the app again (Finder, Spotlight, `open`) while it is already
+    // running sends a reopen event, not a new process. As a menu-bar accessory
+    // with the window closed there was no handler, so the launch did nothing
+    // and the app looked dead. Bring the main window back instead.
+    func applicationShouldHandleReopen(
+        _ sender: NSApplication,
+        hasVisibleWindows flag: Bool
+    ) -> Bool {
+        showMainWindow()
+        return false
+    }
+
+    /// Raises the main window if SwiftUI still holds it (a closed `Window`
+    /// scene keeps its NSWindow), otherwise asks the always-alive menu bar
+    /// label to open it via `openWindow`.
+    func showMainWindow() {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+        let main = NSApp.windows.first { window in
+            !(window is NSPanel) && window.level == .normal && window.canBecomeMain
+        }
+        if let main {
+            if main.isMiniaturized { main.deminiaturize(nil) }
+            main.makeKeyAndOrderFront(nil)
+        } else {
+            NotificationCenter.default.post(name: .plumaOpenMainWindow, object: nil)
+        }
+    }
+
     // Autocomplete keeps working from the menu bar after the window closes.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        CapsLockExpander.shared.stopMonitoring()
+        if !PlumaApp.isRunningTests { CapsLockExpander.shared.stopMonitoring() }
     }
+}
+
+extension Notification.Name {
+    /// Posted when AppKit asks for the main window but no NSWindow exists yet.
+    static let plumaOpenMainWindow = Notification.Name("pluma.openMainWindow")
 }

@@ -28,24 +28,29 @@ final class HotkeyManager {
 
     private static let signature = OSType(0x52575254) // 'RWRT'
 
-    func register(_ shortcut: GlobalShortcut, in slot: Slot) {
-        unregisterHotKey(slot)
+    private(set) var shortcuts: [Slot: GlobalShortcut] = [:]
 
-        let hotKeyID = EventHotKeyID(signature: Self.signature, id: slot.rawValue)
-        var ref: EventHotKeyRef?
-        let status = RegisterEventHotKey(
-            shortcut.keyCode,
-            shortcut.carbonModifiers,
-            hotKeyID,
-            GetEventDispatcherTarget(),
-            0,
-            &ref
-        )
-        DebugLog.log("hotkey register \(shortcut.display) slot=\(slot.rawValue): status \(status)")
-        guard status == noErr, let ref else { return }
-        hotKeyRefs[slot] = ref
+    // Register before releasing the working chord. A rejected change must
+    // leave both the live binding and the recorded preference intact.
+    func register(_ shortcut: GlobalShortcut, in slot: Slot) -> String? {
+        if let old = shortcuts[slot], old.keyCode == shortcut.keyCode,
+           old.carbonModifiers == shortcut.carbonModifiers { return nil }
 
         installHandlerIfNeeded()
+        guard handlerRef != nil else { return "macOS couldn’t start the shortcut handler." }
+        let id = EventHotKeyID(signature: Self.signature, id: slot.rawValue)
+        var ref: EventHotKeyRef?
+        let status = RegisterEventHotKey(
+            shortcut.keyCode, shortcut.carbonModifiers, id, GetEventDispatcherTarget(), 0, &ref
+        )
+        DebugLog.log("hotkey register \(shortcut.display) slot=\(slot.rawValue): status \(status)")
+        guard status == noErr, let ref else {
+            return "\(shortcut.display) is unavailable. Choose another shortcut."
+        }
+        unregisterHotKey(slot)
+        hotKeyRefs[slot] = ref
+        shortcuts[slot] = shortcut
+        return nil
     }
 
     private func installHandlerIfNeeded() {
@@ -124,5 +129,6 @@ final class HotkeyManager {
             UnregisterEventHotKey(ref)
         }
         hotKeyRefs[slot] = nil
+        shortcuts[slot] = nil
     }
 }

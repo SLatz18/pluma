@@ -35,6 +35,34 @@ final class RecipeChainTests: XCTestCase {
 
     // MARK: Runner
 
+    func testSelectionChainOnlyEditsTheBodyAndRestoresBoundariesOnce() async throws {
+        var inputs: [String] = []
+        let output = try await RewriteRunner.rewriteChain(
+            provider: .appleIntelligence, steps: [.grammar, .shorten],
+            text: "\t  Original   \r\n", ollamaModel: "",
+            stepRunner: { _, input in
+                inputs.append(input)
+                return inputs.count == 1 ? "First edit" : "Final edit"
+            }
+        )
+        XCTAssertEqual(inputs, ["Original", "First edit"])
+        XCTAssertEqual(output, "\t  Final edit   \r\n")
+    }
+
+    func testChainWillNotReplaceSelectionWithBlankOutput() async {
+        do {
+            _ = try await RewriteRunner.rewriteChain(
+                provider: .appleIntelligence, steps: [.grammar], text: "Keep me", ollamaModel: "",
+                stepRunner: { _, _ in "  \n" }
+            )
+            XCTFail("Blank output must not replace a selection")
+        } catch {
+            guard case RewriteEngineError.invalidResponse = error else {
+                return XCTFail("Unexpected error \(error)")
+            }
+        }
+    }
+
     func testChainRunsStepsInOrderFeedingOutputForward() async throws {
         var calls: [(intent: RewriteIntent, input: String)] = []
         let output = try await RewriteRunner.rewriteChain(

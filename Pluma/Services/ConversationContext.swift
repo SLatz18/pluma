@@ -13,6 +13,7 @@ struct ConversationContext: Sendable {
     let source: Source
     let text: String
     let appName: String?
+    let target: ConversationContextProvider.Target
 }
 
 /// Walks the frontmost app's Accessibility tree to collect the ordered message
@@ -35,101 +36,93 @@ enum ConversationContextProvider {
 
     // MARK: Capture
 
-    // Off the main actor on purpose: a deep AX walk is a burst of IPC round
-    // trips and the OCR fallback captures and reads a screenshot. Neither may
-    // stall typing.
-    nonisolated static func capture() async -> ConversationContext? {
-        guard let target = frontmostTarget() else { return nil }
+    // Immutable AX references identify the initiating field and window. Only
+    // read these handles off the main actor. No AX calls in the UI callbacks.
+    struct Field: @unchecked Sendable {
+        let element: AXUIElement
+        let enabled: @MainActor @Sendable () -> Bool
 
-        if AXIsProcessTrusted() {
-            let profile = AppExtractionProfile.profile(for: target.bundleID)
-            let lines = collectVisibleText(pid: target.pid, profile: profile)
-            let text = recencyTruncated(lines, cap: characterCap)
-            if text.count >= minimumUsefulYield {
-                DebugLog.log("conversation context via AX: \(text.count) chars")
-                return ConversationContext(
-                    source: .accessibility, text: text, appName: target.name
-                )
-            }
-            DebugLog.log(
-                "AX conversation yield too small (\(text.count) chars); trying OCR",
-                at: .verbose
-            )
-        }
-
-        if let ocr = await ScreenContextProvider.surroundingText(), !ocr.isEmpty {
-            DebugLog.log("conversation context via OCR fallback: \(ocr.count) chars")
-            return ConversationContext(source: .ocr, text: ocr, appName: target.name)
-        }
-        return nil
-    }
-
-    /// Autocomplete asks on every pause; re-walking the same window's tree each
-    /// time would double every completion's latency. One capture is reused while
-    /// the user stays in the same window and it stays fresh.
-    nonisolated static func cachedCapture(
-        maxAge: Duration = .seconds(10)
-    ) async -> ConversationContext? {
-        guard let target = frontmostTarget() else { return nil }
-        let key = "\(target.pid):\(focusedWindowTitle(pid: target.pid) ?? "")"
-
-        if let cached = await Cache.shared.lookup(key: key, maxAge: maxAge) {
-            return cached.context
-        }
-        let context = await capture()
-        // Failures are cached too: an app that yields nothing would otherwise
-        // be re-walked and re-screenshotted on every keystroke pause.
-        await Cache.shared.store(context, for: key)
-        return context
-    }
-
-    private actor Cache {
-        static let shared = Cache()
-
-        struct Entry {
-            let context: ConversationContext?
-            let at: ContinuousClock.Instant
-        }
-
-        private var key: String?
-        private var entry: Entry?
-
-        func lookup(key: String, maxAge: Duration) -> Entry? {
-            guard
-                self.key == key,
-                let entry,
-                ContinuousClock.Instant.now - entry.at < maxAge
+        @concurrent func resolve() async -> Target? {
+            var pid: pid_t = 0
+            guard !Task.isCancelled, await enabled(), AXIsProcessTrusted(),
+                  AXUIElementGetPid(element, &pid) == .success,
+                  let app = NSWorkspace.shared.frontmostApplication,
+                  pid == app.processIdentifier, let bundleID = app.bundleIdentifier,
+                  bundleID != Bundle.main.bundleIdentifier,
+                  AXFocus.stillFocused(element),
+                  let window = copyElement(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute)
             else { return nil }
-            return entry
+            if let owner = copyElement(element, kAXWindowAttribute), !CFEqual(window, owner) {
+                return nil
+            }
+            let title = copyString(window, kAXTitleAttribute)
+            let geometry = windowFrame(window).map { ContextWindow(pid: pid, frame: $0, title: title) }
+            return Target(field: self, window: window, pid: pid, bundleID: bundleID,
+                          name: app.localizedName, title: title, geometry: geometry)
         }
+    }
 
-        func store(_ context: ConversationContext?, for key: String) {
-            self.key = key
-            entry = Entry(context: context, at: .now)
+    struct Target: @unchecked Sendable {
+        let field: Field
+        let window: AXUIElement
+        let pid: pid_t
+        let bundleID: String
+        let name: String?
+        let title: String?
+        let geometry: ContextWindow?
+
+        @concurrent func isCurrent() async -> Bool {
+            guard !Task.isCancelled,
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                  let focused = copyElement(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute),
+                  CFEqual(window, focused), copyString(focused, kAXTitleAttribute) == title,
+                  windowFrame(focused) == geometry?.frame,
+                  AXFocus.stillFocused(field.element), !Task.isCancelled else { return false }
+            return await field.enabled()
         }
+    }
+
+    // The Developer preview starts after a countdown, without a saved field.
+    @concurrent static func capture() async -> ConversationContext? {
+        guard Preferences.conversationAwarenessActive(), let element = AXFocus.focusedElement() else {
+            return nil
+        }
+        let field = Field(element: element) { Preferences.conversationAwarenessActive() }
+        guard let target = await field.resolve() else { return nil }
+        return await capture(in: target)
+    }
+
+    // Never share captures between requests. Two conversations can occupy
+    // the same window and have the same title, even within a single second.
+    @concurrent static func capture(in target: Target) async -> ConversationContext? {
+        let profile = AppExtractionProfile.profile(for: target.bundleID)
+        guard let result = await captureText(
+            isCurrent: { await target.isCurrent() },
+            accessibility: { collectVisibleText(window: target.window, profile: profile) },
+            ocr: { await ScreenContextProvider.surroundingText(in: target) }
+        ) else { return nil }
+        return ConversationContext(source: result.source, text: result.text, appName: target.name,
+                                   target: target)
+    }
+
+    static func captureText(
+        isCurrent: () async -> Bool,
+        accessibility: () -> [String],
+        ocr: () async -> String?
+    ) async -> (source: ConversationContext.Source, text: String)? {
+        guard await isCurrent() else { return nil }
+        let text = recencyTruncated(accessibility(), cap: characterCap)
+        guard await isCurrent() else { return nil }
+        if text.count >= minimumUsefulYield { return (.accessibility, text) }
+        guard let fallback = await ocr(), !fallback.isEmpty, await isCurrent() else { return nil }
+        return (.ocr, fallback)
     }
 
     // MARK: AX walk
 
-    private nonisolated static func frontmostTarget(
-    ) -> (pid: pid_t, name: String?, bundleID: String?)? {
-        guard
-            let app = NSWorkspace.shared.frontmostApplication,
-            let bundleID = app.bundleIdentifier,
-            bundleID != Bundle.main.bundleIdentifier
-        else { return nil }
-        return (app.processIdentifier, app.localizedName, bundleID)
-    }
-
     private nonisolated static func collectVisibleText(
-        pid: pid_t, profile: AppExtractionProfile
+        window: AXUIElement, profile: AppExtractionProfile
     ) -> [String] {
-        let appElement = AXUIElementCreateApplication(pid)
-        guard
-            let window = copyElement(appElement, kAXFocusedWindowAttribute)
-                ?? copyElement(appElement, kAXMainWindowAttribute)
-        else { return [] }
-
         // Apps that render their thread in a web view (Slack's Electron shell,
         // Mail's reading pane) put everything worth reading under an AXWebArea.
         // Rooting the walk there drops sidebars, toolbars, and — in Mail — the
@@ -151,7 +144,7 @@ enum ConversationContextProvider {
         var queue: [AXUIElement] = [window]
         var best: (element: AXUIElement, area: CGFloat)?
         var visited = 0
-        while !queue.isEmpty, visited < 400 {
+        while !Task.isCancelled, !queue.isEmpty, visited < 400 {
             let element = queue.removeFirst()
             visited += 1
             let role = copyString(element, kAXRoleAttribute) ?? ""
@@ -206,7 +199,7 @@ enum ConversationContextProvider {
         profile: AppExtractionProfile,
         into fragments: inout [Fragment]
     ) {
-        guard depth <= maximumDepth, visited <= maximumNodesVisited else { return }
+        guard !Task.isCancelled, depth <= maximumDepth, visited <= maximumNodesVisited else { return }
         visited += 1
 
         let role = copyString(element, kAXRoleAttribute) ?? ""
@@ -225,6 +218,7 @@ enum ConversationContextProvider {
             ) { return }
         }
 
+        if role == kAXTextFieldRole as String, AXFocus.isSecureTextField(element) { return }
         if textRoles.contains(role) {
             appendText(from: element, role: role, into: &fragments)
         }
@@ -435,12 +429,18 @@ enum ConversationContextProvider {
 
     // MARK: AX plumbing
 
-    private nonisolated static func focusedWindowTitle(pid: pid_t) -> String? {
-        let appElement = AXUIElementCreateApplication(pid)
-        guard let window = copyElement(appElement, kAXFocusedWindowAttribute) else {
-            return nil
-        }
-        return copyString(window, kAXTitleAttribute)
+    private static func windowFrame(_ window: AXUIElement) -> CGRect? {
+        var position: CFTypeRef?
+        var size: CFTypeRef?
+        var origin = CGPoint.zero
+        var dimensions = CGSize.zero
+        guard AXUIElementCopyAttributeValue(window, kAXPositionAttribute as CFString, &position) == .success,
+              AXUIElementCopyAttributeValue(window, kAXSizeAttribute as CFString, &size) == .success,
+              let position, let size, CFGetTypeID(position) == AXValueGetTypeID(),
+              CFGetTypeID(size) == AXValueGetTypeID(),
+              AXValueGetValue(position as! AXValue, .cgPoint, &origin),
+              AXValueGetValue(size as! AXValue, .cgSize, &dimensions) else { return nil }
+        return CGRect(origin: origin, size: dimensions)
     }
 
     private nonisolated static func copyElement(

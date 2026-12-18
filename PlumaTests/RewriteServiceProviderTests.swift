@@ -4,6 +4,20 @@ import XCTest
 @testable import Pluma
 
 final class RewriteServiceProviderTests: XCTestCase {
+    @MainActor
+    func testServiceCanReachProviderWithoutWaitingForMainActor() {
+        let (defaults, suiteName) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defaults.set(RewriteProviderChoice.ollama.rawValue, forKey: Preferences.providerKey)
+        defaults.set("", forKey: Preferences.ollamaModelKey)
+        let provider = RewriteServiceProvider(defaults: defaults, timeout: 0.5)
+        let board = makePasteboard(containing: "keep me")
+        var error: NSString?
+        provider.rewriteSelection(board, userData: nil, error: &error)
+        XCTAssertEqual(error as String?, RewriteEngineError.noOllamaModels.localizedDescription)
+        XCTAssertEqual(board.string(forType: .string), "keep me")
+    }
+
     func testSuccessfulRewriteReplacesPasteboardText() {
         let (defaults, suiteName) = makeDefaults()
         defer { defaults.removePersistentDomain(forName: suiteName) }

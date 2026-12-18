@@ -275,6 +275,14 @@ final class CapsLockExpanderTests: XCTestCase {
     /// Real `hidutil property --get UserKeyMapping` output on macOS 26. Note the
     /// key order: Dst comes first. Reading the pair positionally made every poll
     /// think the mapping was missing and re-apply it every few seconds.
+    func testKeyboardRemapsExcludeOtherHIDServices() throws {
+        let args = CapsLockHIDRemap.propertyArguments
+        XCTAssertEqual(Array(args.prefix(2)), ["property", "--matching"])
+        let json = try XCTUnwrap(args.last?.data(using: .utf8))
+        XCTAssertEqual(try JSONDecoder().decode([String: Int].self, from: json),
+                       ["PrimaryUsagePage": 1, "PrimaryUsage": 6])
+    }
+
     func testParsesDumpWithDstBeforeSrc() {
         let dump = """
         (
@@ -348,5 +356,104 @@ final class CapsLockExpanderTests: XCTestCase {
                 "expected no entries for \(text.debugDescription)"
             )
         }
+    }
+
+    // MARK: - Per-device tables and bloat
+
+    private func block(src: UInt64, dst: UInt64) -> String {
+        """
+                {
+                HIDKeyboardModifierMappingDst = \(dst);
+                HIDKeyboardModifierMappingSrc = \(src);
+            },
+
+        """
+    }
+
+    /// `hidutil --get` prints one table per HID service. The same list repeated
+    /// per device must collapse to one copy of each mapping — concatenating it
+    /// and writing it back is what multiplied the table by ~145 per write.
+    func testPerDeviceTablesCollapseToDistinctEntries() {
+        let table = CapsLockHIDRemap.table(fromDump: perDeviceDump(devices: 3))
+        XCTAssertEqual(table.entries.count, 2)
+        XCTAssertEqual(table.rawCount, 6)
+        XCTAssertEqual(table.entries.first?.HIDKeyboardModifierMappingSrc, 30_064_771_110,
+                       "first-seen order is kept")
+    }
+
+    /// Every device holding the same list is the normal, healthy layout (the
+    /// repaired table on a 145-device Mac is exactly this). Flagging it would
+    /// make launch recovery rewrite a healthy table every time.
+    func testIdenticalPerDeviceTablesAreNotBloated() {
+        XCTAssertFalse(CapsLockHIDRemap.table(fromDump: perDeviceDump(devices: 3)).isBloated)
+        XCTAssertFalse(CapsLockHIDRemap.table(fromDump: perDeviceDump(devices: 145)).isBloated)
+    }
+
+    /// Bloat is a mapping repeated *within one device's* table.
+    func testDuplicatesWithinOneDeviceAreBloated() {
+        var dump = "RegistryID  Key                   Value\n100000a23   UserKeyMapping   (\n"
+        dump += block(src: 1, dst: 2) + block(src: 1, dst: 2) + ")\n"
+        let table = CapsLockHIDRemap.table(fromDump: dump)
+        XCTAssertEqual(table.entries.count, 1)
+        XCTAssertTrue(table.isBloated)
+    }
+
+    private func perDeviceDump(devices: Int) -> String {
+        var dump = "RegistryID  Key                   Value\n"
+        for device in 0..<devices {
+            dump += "10000\(device)a23   UserKeyMapping   (\n"
+            dump += block(src: 30_064_771_110, dst: 30_064_771_113)
+            dump += block(src: CapsLockHIDRemap.capsLockUsage, dst: CapsLockHIDRemap.f18Usage)
+            dump += ")\n"
+        }
+        return dump
+    }
+
+    func testCleanTableIsNotBloated() {
+        let dump = "(\n" + block(src: 1, dst: 2) + block(src: 3, dst: 4) + ")"
+        let table = CapsLockHIDRemap.table(fromDump: dump)
+        XCTAssertEqual(table.entries.count, 2)
+        XCTAssertFalse(table.isBloated)
+    }
+
+    /// A Src with no Dst must never borrow the next block's Dst.
+    func testIncompleteBlockDoesNotPairAcrossBlocks() {
+        let dump = """
+        (
+                {
+                HIDKeyboardModifierMappingSrc = 1;
+            },
+                {
+                HIDKeyboardModifierMappingDst = 2;
+            }
+        )
+        """
+        XCTAssertTrue(CapsLockHIDRemap.entries(fromDump: dump).isEmpty)
+    }
+
+    /// The table this Mac actually reached: ~145 devices × ~1,740 duplicated
+    /// entries (31 MB). The old parser took ~2 s and 1–3 GB per call on it, on
+    /// the main thread, several times per poll. It must now be a single linear
+    /// pass whose result is bounded by the number of *distinct* mappings.
+    func testHugeBloatedDumpParsesQuicklyIntoFewEntries() {
+        var oneDevice = "100000a23   UserKeyMapping   (\n"
+        for copy in 0..<145 {
+            for distinct in 0..<12 {
+                oneDevice += block(src: 0xc000000e2 + UInt64(distinct), dst: 0x700000068 + UInt64(distinct))
+                _ = copy
+            }
+        }
+        oneDevice += ")\n"
+        let dump = String(repeating: oneDevice, count: 145)
+        XCTAssertGreaterThan(dump.utf8.count, 25_000_000, "fixture should be of the size seen in the wild")
+
+        let start = Date()
+        let table = CapsLockHIDRemap.table(fromDump: dump)
+        let elapsed = Date().timeIntervalSince(start)
+
+        XCTAssertEqual(table.entries.count, 12)
+        XCTAssertEqual(table.rawCount, 145 * 145 * 12)
+        XCTAssertTrue(table.isBloated)
+        XCTAssertLessThan(elapsed, 5, "a 31 MB dump should parse in well under a second, not seconds")
     }
 }

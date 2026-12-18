@@ -36,12 +36,13 @@ targets:
         type: file
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.scottlatz.Pluma
+        PLUMA_APP_ID: com.scottlatz.Pluma
+        PRODUCT_BUNDLE_IDENTIFIER: $(PLUMA_APP_ID)
         PRODUCT_NAME: Pluma
         INFOPLIST_FILE: Pluma/Info.plist
         GENERATE_INFOPLIST_FILE: NO
         CODE_SIGN_ENTITLEMENTS: Pluma/Pluma.entitlements
-        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_APPICON_NAME: PlumaIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         CURRENT_PROJECT_VERSION: 1
         MARKETING_VERSION: 0.1.0

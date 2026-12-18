@@ -9,24 +9,20 @@ struct DictationView: View {
 
     @State private var isRecording = false
     @State private var isRecordingDraft = false
-    @State private var ollamaModels: [String] = []
     @State private var microphones: [MicrophoneSelection.Option] = []
+    @State private var systemInputID: String?
+    @State private var recordingInputID: String?
     @State private var showAdvanced = false
+    @State private var inlineTranscript = Preferences.inlineDictation()
 
-    /// The stored model stays selectable even when Ollama no longer lists it,
-    /// so the picker never renders blank.
-    private var ollamaPickerOptions: [String] {
-        if controller.ollamaModel.isEmpty || ollamaModels.contains(controller.ollamaModel) {
-            return ollamaModels
-        }
-        return [controller.ollamaModel] + ollamaModels
-    }
     @FocusState private var isEnginePickerFocused: Bool
 
     private let columns = [
         GridItem(.flexible(), spacing: 12),
         GridItem(.flexible(), spacing: 12)
     ]
+
+    @Environment(\.compactWindow) private var compact
 
     var body: some View {
         DSFeaturePage(
@@ -36,37 +32,51 @@ struct DictationView: View {
         ) {
             DSContextualBackLink(page: .dictation)
 
-            heroCard
+            if compact {
+                compactControls
+                if controller.cleanupEnabled {
+                    CompactOptions("Cleanup steps") {
+                        cleanupRecipeSection
+                    }
+                }
+                CompactOptions("Shortcuts and draft replies") {
+                    shortcutCard
+                    draftReplySection
+                }
+            } else {
+                heroCard
 
-            shortcutCard
+                shortcutCard
 
-            microphoneSection
+                microphoneSection
 
-            cleanupRecipeSection
+                cleanupRecipeSection
 
-            draftReplySection
+                draftReplySection
 
-            transcriptionSection
+                transcriptionSection
 
-            DSSharedSettingLink(
-                title: "Shared screen context",
-                value: autocomplete.screenContextEnabled
-                    ? "On · improves names and visible terms"
-                    : "Off",
-                systemImage: "rectangle.dashed.badge.record",
-                destination: .writing
-            )
-            .dsCard()
+                DSSharedSettingLink(
+                    title: "Shared screen context",
+                    value: autocomplete.screenContextEnabled
+                        ? "On · improves names and visible terms"
+                        : "Off",
+                    systemImage: "rectangle.dashed.badge.record",
+                    destination: .writing
+                )
+                .dsCard()
+            }
 
             DSPageFootnote(text: privacyNote)
         }
         .task {
-            microphones = MicrophoneSelection.availableMicrophones()
-            ollamaModels = (try? await OllamaEngine().availableModels()) ?? []
-            // Seed only an empty selection; this key is shared with the writing
-            // engine, so replacing a stored value here would change that too.
-            if controller.ollamaModel.isEmpty, let first = ollamaModels.first {
-                controller.ollamaModel = first
+            // Discovery and the default input can settle independently after
+            // a disconnect. Only poll while the dictation page is visible.
+            while !Task.isCancelled {
+                microphones = MicrophoneSelection.availableMicrophones()
+                systemInputID = MicrophoneSelection.systemID
+                recordingInputID = controller.recordingInputID
+                try? await Task.sleep(for: .seconds(1))
             }
         }
         .onAppear { applyNavigationFocus(navigation.focus) }
@@ -143,7 +153,7 @@ struct DictationView: View {
                         Text(
                             isRecordingDraft
                                 ? "Press and hold the new shortcut. Esc cancels."
-                                : "Hold to speak an intent. Uses the same cleanup model below to write the reply."
+                                : "Hold to speak an intent. Uses the cleanup model to write the reply."
                         )
                         .font(DS.meta)
                         .foregroundStyle(.secondary)
@@ -158,13 +168,19 @@ struct DictationView: View {
                         }
                     }
 
+                    if let conflict = controller.draftShortcutConflict {
+                        DSNoticeRow(systemImage: "exclamationmark.triangle", tint: .red, text: conflict)
+                    }
+
                     if !autocomplete.screenContextEnabled
                         || !autocomplete.conversationContextEnabled {
                         DSRowDivider()
                         DSNoticeRow(
                             systemImage: "rectangle.dashed",
                             tint: .orange,
-                            text: "Turn on Screen context and Conversation awareness in Settings → Writing so pluma can see the thread. Without them, this shortcut inserts plain dictation."
+                            text: compact
+                                ? "Turn on Screen context and Conversation awareness in Writing & style to draft replies. Otherwise, the shortcut inserts plain dictation."
+                                : "Turn on Screen context and Conversation awareness in Settings → Writing so pluma can see the thread. Without them, this shortcut inserts plain dictation."
                         )
                     }
                 }
@@ -178,57 +194,67 @@ struct DictationView: View {
     private var microphoneSection: some View {
         DSSection(
             "Microphone",
-            detail: "Which input dictation records from. Pin one — like the built-in mic — and connecting headphones won't reroute your voice."
+            detail: "Choose a preferred input. If it disconnects, Pluma uses an available microphone and checks again on the next recording."
         ) {
             VStack(spacing: 0) {
                 DSSettingRow("Input") {
-                    Picker("Microphone", selection: microphoneBinding) {
-                        Text("System default").tag(MicrophoneSelection.systemDefaultID)
-                        ForEach(microphoneOptions) { option in
-                            Text(option.name).tag(option.id)
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(width: 260)
-                    .accessibilityIdentifier("dictation-microphone")
+                    microphonePicker
                 }
 
-                if isPinnedMicMissing {
+                if let routeNotice {
                     DSRowDivider()
-                    DSStatusIndicator(
-                        tone: .attention,
-                        text: "\(controller.microphoneName.isEmpty ? "The pinned microphone" : controller.microphoneName) isn't connected — recording from the system default until it returns."
-                    )
+                    DSStatusIndicator(tone: .attention, text: routeNotice)
                 }
             }
             .dsCard()
         }
     }
 
-    /// The stored device stays selectable while unplugged, so the picker never
-    /// renders blank and re-plugging needs no re-selection.
-    private var microphoneOptions: [MicrophoneSelection.Option] {
-        let uid = controller.microphoneUID
-        if uid.isEmpty || microphones.contains(where: { $0.id == uid }) {
-            return microphones
+    private var systemInputLabel: String {
+        guard let name = microphones.first(where: { $0.id == systemInputID })?.name else {
+            return "System default"
         }
-        let storedName = controller.microphoneName.isEmpty ? "Saved microphone" : controller.microphoneName
-        return microphones + [MicrophoneSelection.Option(id: uid, name: "\(storedName) (not connected)")]
+        return compact ? "Auto · \(name)" : "System default (\(name))"
     }
 
-    private var isPinnedMicMissing: Bool {
-        let uid = controller.microphoneUID
-        return !uid.isEmpty && !microphones.contains(where: { $0.id == uid })
+    private var displayedID: String {
+        MicrophoneSelection.selectedID(
+            preferred: controller.microphoneUID, available: microphones, systemID: systemInputID,
+            recordingID: recordingInputID
+        )
+    }
+
+    private var routeNotice: String? {
+        guard !microphones.isEmpty else { return "No microphone available. Connect an input to dictate." }
+        guard displayedID != controller.microphoneUID,
+              let active = microphones.first(where: { $0.id == displayedID }) else { return nil }
+        let preferred = controller.microphoneName.isEmpty ? "the system input" : controller.microphoneName
+        return "Using \(active.name). Pluma will try \(preferred) again on the next recording."
     }
 
     private var microphoneBinding: Binding<String> {
         Binding(
-            get: { controller.microphoneUID },
+            get: { displayedID },
             set: { uid in
                 let name = microphones.first(where: { $0.id == uid })?.name ?? controller.microphoneName
                 controller.setMicrophone(uid: uid, name: name)
             }
         )
+    }
+
+    private var transcriptionPicker: some View {
+        CloudEnginePicker(title: "Transcribe with", selection: $controller.provider)
+            .disabled(controller.activity == .listening || controller.activity == .tidying)
+            .frame(width: compact ? DS.Control.providerWidth : 160)
+            .focused($isEnginePickerFocused)
+            .accessibilityIdentifier("dictation-transcription-engine")
+    }
+
+    private var cleanupPicker: some View {
+        CloudEnginePicker(title: "Clean up with", selection: $controller.cleanupProvider)
+            .disabled(controller.activity == .listening || controller.activity == .tidying)
+            .frame(width: compact ? DS.Control.providerWidth : 160)
+            .accessibilityIdentifier("dictation-cleanup-engine")
     }
 
     private var transcriptionSection: some View {
@@ -247,20 +273,16 @@ struct DictationView: View {
 
                 DSRowDivider()
 
+                transcriptControl
+                DSRowDivider()
+
                 DisclosureGroup(isExpanded: $showAdvanced) {
                     VStack(spacing: 0) {
                         DSSettingRow(
                             "Transcribe with",
                             detail: controller.provider.detail
                         ) {
-                            Picker("Transcribe with", selection: $controller.provider) {
-                                ForEach(DictationProviderChoice.allCases) { choice in
-                                    Text(choice.title).tag(choice)
-                                }
-                            }
-                            .labelsHidden()
-                            .frame(width: 160)
-                            .focused($isEnginePickerFocused)
+                            transcriptionPicker
                         }
 
                         if controller.cleanupEnabled {
@@ -268,14 +290,7 @@ struct DictationView: View {
 
                             DSSettingRow("Clean up with") {
                                 HStack(spacing: 8) {
-                                    Picker("Clean up with", selection: $controller.cleanupProvider) {
-                                        ForEach(CleanupProviderChoice.allCases) { choice in
-                                            Text(choice.title).tag(choice)
-                                        }
-                                    }
-                                    .labelsHidden()
-                                    .frame(width: 160)
-
+                                    cleanupPicker
                                     cleanupModelControl
                                 }
                             }
@@ -314,7 +329,7 @@ struct DictationView: View {
             "Cleanup steps",
             detail: controller.cleanupEnabled
                 ? "Stack directives for the cleanup pass. They apply in order."
-                : "Stack directives for the cleanup pass. Turn on Clean up with AI below to use them."
+                : "Turn on speech cleanup to apply steps in the order you select them."
         ) {
             LazyVGrid(columns: columns, spacing: DS.Spacing.medium) {
                 ForEach(CleanupDirective.allCases) { directive in
@@ -366,42 +381,17 @@ struct DictationView: View {
         }
     }
 
-    @ViewBuilder
     private var cleanupModelControl: some View {
-        switch controller.cleanupProvider {
-        case .openAI:
-            Picker("Model", selection: $controller.openAIModel) {
-                ForEach(OpenAIChatModel.allCases) { model in
-                    Text(model.title).tag(model)
-                }
-            }
-            .labelsHidden()
-            .frame(width: 140)
-        case .ollama:
-            if ollamaModels.isEmpty {
-                TextField("Ollama model", text: $controller.ollamaModel)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 160)
-            } else {
-                Picker("Ollama model", selection: $controller.ollamaModel) {
-                    ForEach(ollamaPickerOptions, id: \.self) { name in
-                        Text(name).tag(name)
-                    }
-                }
-                .labelsHidden()
-                .frame(width: 180)
-            }
-        case .appleOnDevice:
-            EmptyView()
-        }
+        CleanupModelControl()
+            .disabled(controller.activity == .listening || controller.activity == .tidying)
     }
 
     private var openAICredentialRow: some View {
         DSNoticeRow(
             systemImage: credentials.hasKey ? "key.fill" : "key",
             tint: credentialTint,
-            text: credentials.state.detail,
-            actionTitle: "Manage in AI"
+            text: credentials.isEndpointEntryValid ? credentials.state.detail : OpenAIEndpoint.InvalidAddress().localizedDescription,
+            actionTitle: "AI & models"
         ) {
             navigation.navigate(
                 to: .ai,
@@ -413,9 +403,9 @@ struct DictationView: View {
     }
 
     private var advancedSummary: String {
-        var parts = ["Transcribe: \(controller.provider.title)"]
+        var parts = ["Transcribe: \(controller.provider == .openAI ? credentials.cloudTitle : controller.provider.title)"]
         if controller.cleanupEnabled {
-            parts.append("Clean up: \(controller.cleanupProvider.title)")
+            parts.append("Clean up: \(controller.cleanupProvider == .openAI ? credentials.cloudTitle : controller.cleanupProvider.title)")
         }
         return parts.joined(separator: " · ")
     }
@@ -423,7 +413,8 @@ struct DictationView: View {
     // MARK: Logic carried from the old card
 
     private var usesOpenAI: Bool {
-        controller.provider == .openAI || controller.cleanupProvider == .openAI
+        controller.provider == .openAI ||
+            ((controller.cleanupEnabled || controller.draftReplyEnabled) && controller.cleanupProvider == .openAI)
     }
 
     private var credentialTint: Color {
@@ -441,7 +432,7 @@ struct DictationView: View {
 
     private func applyNavigationFocus(_ focus: NavigationFocus?) {
         guard focus == .dictationEngines else { return }
-        showAdvanced = true
+        if !compact { showAdvanced = true }
         Task { @MainActor in
             await Task.yield()
             isEnginePickerFocused = true
@@ -453,7 +444,7 @@ struct DictationView: View {
     private var privacyNote: String {
         let audio = controller.provider == .openAI
             ? "Microphone audio is sent to \(OpenAIEndpoint.destinationName())."
-            : "Speech is transcribed on this Mac; audio never leaves it."
+            : "Speech is transcribed on this Mac."
         let text: String
         if !controller.cleanupEnabled {
             text = " Cleanup is off, so the raw transcript is inserted."
@@ -462,7 +453,10 @@ struct DictationView: View {
         } else {
             text = " The transcript is sent to \(OpenAIEndpoint.destinationName()) for cleanup."
         }
-        return audio + text + " If cleanup fails, the raw transcript is inserted instead."
+        let drafting = controller.draftReplyEnabled && !controller.cleanupProvider.isLocal
+            ? " Draft replies send the transcript and reply context to \(OpenAIEndpoint.destinationName())." : ""
+        let fallback = controller.cleanupEnabled ? " If cleanup fails, the raw transcript is inserted instead." : ""
+        return audio + text + drafting + fallback
     }
 
     private var statusColor: Color {
@@ -498,6 +492,137 @@ struct DictationView: View {
         case .unavailable(let reason):
             reason
         }
+    }
+
+    private var compactControls: some View {
+        VStack(alignment: .leading, spacing: DS.Spacing.medium) {
+            CompactTitle(page: .dictation, shortcut: controller.shortcut.display, enabled: $controller.isEnabled)
+            if controller.activity == .listening {
+                CompactWaveform(active: true) { controller.inputLevel }
+                    .frame(maxWidth: .infinity)
+            }
+            if controller.activity != .idle || !controller.isMicPermitted {
+                DSStatusRow(color: statusColor, text: statusText)
+            }
+            if !controller.isMicPermitted {
+                Button("Grant microphone access…") {
+                    Task { await controller.requestMicrophonePermission() }
+                }
+            }
+
+            compactInputControls
+            compactCleanupControls
+            CompactWritingLink()
+        }
+    }
+
+    private var transcriptControl: some View {
+        DSSettingRow("Live transcript", detail: "Inline uses the popup when space is limited.") {
+            Picker("Live transcript", selection: $inlineTranscript) {
+                Text("Popup").tag(false)
+                Text("Inline").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: DS.Control.providerWidth)
+            .accessibilityIdentifier("dictation-transcript-placement")
+            .onChange(of: inlineTranscript) { _, value in Preferences.setInlineDictation(value) }
+        }
+        .frame(minHeight: 46)
+    }
+
+    private var compactInputControls: some View {
+        VStack(spacing: 0) {
+            DSSettingRow("Microphone", detail: inputHint) {
+                microphonePicker
+            }
+            .padding(.vertical, DS.Spacing.xSmall)
+            .frame(minHeight: 46)
+            Divider()
+            DSSettingRow(
+                "Transcription",
+                detail: controller.provider == .openAI ? "Send audio to \(OpenAIEndpoint.destinationName())." : nil
+            ) {
+                transcriptionPicker
+            }
+            .frame(minHeight: 39)
+            .id(NavigationFocus.dictationEngines.scrollTarget)
+            Divider()
+            transcriptControl
+            Divider()
+            DSToggleRow(
+                title: "Clean up speech",
+                isOn: $controller.cleanupEnabled,
+                disabled: !controller.isEnabled
+            )
+            .frame(minHeight: 39)
+        }
+        .padding(.horizontal, DS.Spacing.large)
+        .compactSurface()
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(NavigationFocus.dictationEngines.scrollTarget)
+    }
+
+    private var compactCleanupControls: some View {
+        VStack(alignment: .leading, spacing: DS.Spacing.small) {
+            HStack(spacing: DS.Spacing.medium) {
+                Image(systemName: "sparkles")
+                    .foregroundStyle(DS.Compact.accent)
+                    .accessibilityHidden(true)
+                DSSettingRow("Cleanup engine", detail: cleanupHint) {
+                    cleanupPicker
+                        .disabled(!controller.cleanupEnabled && !controller.draftReplyEnabled)
+                }
+                CompactModelSettingsLink(page: .dictation, returnFocus: .dictationEngines)
+            }
+            if controller.cleanupProvider != .appleOnDevice,
+               controller.cleanupEnabled || controller.draftReplyEnabled {
+                DSSettingRow("Cleanup model", detail: controller.cleanupProvider == .ollama ? "Shared with writing when it uses Ollama." : nil) {
+                    cleanupModelControl
+                }
+            }
+            if usesOpenAI {
+                openAICredentialRow
+            }
+        }
+    }
+
+    private var inputHint: String {
+        guard !microphones.isEmpty else { return "No microphone available." }
+        if displayedID != controller.microphoneUID {
+            let preference = controller.microphoneName.isEmpty ? "the system input" : controller.microphoneName
+            return "Pluma will retry \(preference) on the next recording."
+        }
+        return controller.microphoneUID.isEmpty ? "Follow the system input." : "Use this microphone when available."
+    }
+
+    private var cleanupHint: String {
+        guard controller.cleanupEnabled || controller.draftReplyEnabled else {
+            return "Turn on speech cleanup or draft replies to use this engine."
+        }
+        // Reply drafting still uses this provider when speech cleanup is off.
+        if !controller.cleanupProvider.isLocal {
+            return controller.draftReplyEnabled
+                ? "Drafts send your intent, thread and any style inputs to \(OpenAIEndpoint.destinationName()), even with cleanup off."
+                : "Send transcripts to \(OpenAIEndpoint.destinationName()) for cleanup."
+        }
+        return controller.draftReplyEnabled
+            ? "Also used for draft replies."
+            : "Remove filler words and fix punctuation."
+    }
+
+    private var microphonePicker: some View {
+        Picker("Microphone", selection: microphoneBinding) {
+            Text(systemInputLabel).tag(MicrophoneSelection.systemDefaultID)
+            ForEach(microphones) { option in
+                Text(option.name).tag(option.id)
+            }
+        }
+        .labelsHidden()
+        .frame(width: 260)
+        .disabled(microphones.isEmpty || controller.activity == .listening)
+        .help(microphones.first(where: { $0.id == displayedID })?.name ?? systemInputLabel)
+        .accessibilityIdentifier("dictation-microphone")
     }
 
 }

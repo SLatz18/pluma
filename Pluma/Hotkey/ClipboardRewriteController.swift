@@ -29,10 +29,8 @@ final class ClipboardRewriteController: ObservableObject {
     private let feedback: RewriteFeedbackController
     private var debouncer = HotkeyDebouncer()
 
-    /// The last text pluma wrote, so pressing again on an unchanged clipboard
-    /// says so instead of paying for a second identical rewrite.
-    private var lastResult: String?
-    private var lastOriginal: String?
+    private var rewriteTask: Task<Void, Never>?
+    // A fresh copy of the same words is eligible for a new recipe.
     private var lastWriteChangeCount: Int?
 
     init(
@@ -47,13 +45,14 @@ final class ClipboardRewriteController: ObservableObject {
         isEnabled = Preferences.clipboardFallbackEnabled(from: defaults)
 
         hotkey.onPress = { [weak self] slot in
-            guard slot == .clipboardRewrite else { return }
-            Task { @MainActor [weak self] in
+            guard slot == .clipboardRewrite, let self, self.isEnabled, self.rewriteTask == nil else { return }
+            self.rewriteTask = Task { @MainActor [weak self] in
+                defer { self?.rewriteTask = nil }
                 await self?.rewriteClipboard()
             }
         }
         if isEnabled {
-            hotkey.register(shortcut, in: .clipboardRewrite)
+            shortcutConflict = hotkey.register(shortcut, in: .clipboardRewrite)
         }
         NotificationCenter.default.addObserver(
             forName: .capsShortcutsSettingsDidChange,
@@ -68,30 +67,34 @@ final class ClipboardRewriteController: ObservableObject {
 
     private func reloadShortcutFromPreferences() {
         let updated = Preferences.clipboardShortcut(from: defaults)
-        shortcut = updated
-        if isEnabled {
-            hotkey.register(updated, in: .clipboardRewrite)
+        if isEnabled, let failure = hotkey.register(updated, in: .clipboardRewrite) {
+            shortcutConflict = failure
+            return
         }
+        shortcutConflict = nil
+        shortcut = updated
     }
 
     func setEnabled(_ enabled: Bool) {
         isEnabled = enabled
         Preferences.setClipboardFallbackEnabled(enabled, to: defaults)
         if enabled {
-            hotkey.register(shortcut, in: .clipboardRewrite)
+            shortcutConflict = hotkey.register(shortcut, in: .clipboardRewrite)
         } else {
+            rewriteTask?.cancel()
             hotkey.unregisterHotKey(.clipboardRewrite)
         }
     }
 
     func recordShortcut(_ newShortcut: GlobalShortcut) {
         guard let conflict = Self.conflict(for: newShortcut, defaults: defaults) else {
+            if isEnabled, let failure = hotkey.register(newShortcut, in: .clipboardRewrite) {
+                shortcutConflict = failure
+                return
+            }
             shortcutConflict = nil
             shortcut = newShortcut
             Preferences.saveClipboardShortcut(newShortcut, to: defaults)
-            if isEnabled {
-                hotkey.register(newShortcut, in: .clipboardRewrite)
-            }
             return
         }
         shortcutConflict = conflict
@@ -122,12 +125,13 @@ final class ClipboardRewriteController: ObservableObject {
         // Carbon can deliver a held chord repeatedly; without this a long press
         // queues several rewrites of the same clipboard.
         guard debouncer.shouldFire() else { return }
-        guard !isWorking else { return }
+        guard isEnabled, !Task.isCancelled, !isWorking else { return }
         DebugLog.log("clipboard hotkey fired")
 
         isWorking = true
         defer { isWorking = false }
 
+        let originalChangeCount = NSPasteboard.general.changeCount
         let source: String
         do {
             source = try await PasteboardAccess.readString()
@@ -143,7 +147,12 @@ final class ClipboardRewriteController: ObservableObject {
             return
         }
 
-        if source == lastResult {
+        guard !Task.isCancelled else { return }
+        guard NSPasteboard.general.changeCount == originalChangeCount else {
+            flash(systemImage: "clipboard", message: "Clipboard changed. Try again.")
+            return
+        }
+        if isLastWrite(on: .general) {
             flash(
                 systemImage: "checkmark.circle",
                 message: "Already rewritten. Copy new text first.",
@@ -155,13 +164,6 @@ final class ClipboardRewriteController: ObservableObject {
         let chain = Preferences.chain(from: defaults)
         guard !chain.isEmpty else {
             flash(systemImage: "slider.horizontal.3", message: "Pick at least one action first")
-            return
-        }
-
-        // Same envelope treatment as the Service path, so the writer's
-        // indentation and trailing newlines survive the round trip (#36).
-        guard let envelope = TextEnvelope(source) else {
-            flash(systemImage: "text.cursor", message: "Copy some text first")
             return
         }
 
@@ -177,10 +179,10 @@ final class ClipboardRewriteController: ObservableObject {
         )
 
         do {
-            let rewritten = try await RewriteRunner.rewriteChain(
+            let output = try await RewriteRunner.rewriteChain(
                 provider: Preferences.provider(from: defaults),
                 steps: chain,
-                text: envelope.body,
+                text: source,
                 ollamaModel: Preferences.ollamaModel(from: defaults),
                 onProgress: { [overlay] progress in
                     guard case .starting(let step, let of, let intent) = progress, of > 1 else {
@@ -189,7 +191,7 @@ final class ClipboardRewriteController: ObservableObject {
                     overlay.show(
                         .status(
                             systemImage: "sparkles",
-                            message: "Rewriting \(step) of \(of) — \(intent.title)…",
+                            message: "Rewriting \(step) of \(of) · \(intent.title)…",
                             tone: .accent,
                             anchor: anchor
                         ),
@@ -197,7 +199,7 @@ final class ClipboardRewriteController: ObservableObject {
                     )
                 }
             )
-            let output = try envelope.replacingBody(with: rewritten)
+            try Task.checkCancellation()
 
             guard output != source else {
                 flash(
@@ -208,10 +210,17 @@ final class ClipboardRewriteController: ObservableObject {
                 return
             }
 
-            lastOriginal = source
-            lastResult = output
-            PasteboardAccess.writeString(output)
-            lastWriteChangeCount = NSPasteboard.general.changeCount
+            let change: ClipboardChange
+            switch commitRewrite(output, replacing: source, expectedChangeCount: originalChangeCount, on: .general) {
+            case .written(let result):
+                change = result
+            case .changed:
+                flash(systemImage: "clipboard", message: "Clipboard changed. Try again.")
+                return
+            case .failed:
+                flash(systemImage: "clipboard", message: "Couldn’t copy the rewrite. Check clipboard access.")
+                return
+            }
             overlay.hide(from: .rewrite)
             feedback.showResult(
                 original: source,
@@ -220,33 +229,65 @@ final class ClipboardRewriteController: ObservableObject {
                 destination: "Ready to paste",
                 pasteHint: true,
                 onUndo: { [weak self] in
-                    self?.undo() ?? .unavailable
+                    self?.undo(change, on: .general) ?? .unavailable
                 }
             )
+        } catch is CancellationError {
+            overlay.hide(from: .rewrite)
         } catch {
             DebugLog.log("clipboard rewrite failed: \(error.localizedDescription)", at: .quiet)
             flash(systemImage: "exclamationmark.triangle", message: error.localizedDescription)
         }
     }
 
-    /// Puts the pre-rewrite text back on the clipboard.
-    @discardableResult
-    func undo() -> RewriteUndoResult {
-        guard let lastOriginal, let lastWriteChangeCount else { return .unavailable }
-        guard Self.canSafelyRestoreClipboard(
-            expectedChangeCount: lastWriteChangeCount,
-            currentChangeCount: NSPasteboard.general.changeCount
-        ) else {
-            self.lastOriginal = nil
-            self.lastWriteChangeCount = nil
-            return .contentChanged
+    func isLastWrite(on board: NSPasteboard) -> Bool {
+        board.changeCount == lastWriteChangeCount
+    }
+
+    // Only the visible feedback card holds the original pasteboard data.
+    struct ClipboardChange {
+        let original: PasteboardSnapshot
+        let changeCount: Int
+    }
+
+    enum CommitResult {
+        case written(ClipboardChange)
+        case changed
+        case failed
+    }
+
+    func commitRewrite(
+        _ output: String, replacing source: String,
+        expectedChangeCount: Int, on board: NSPasteboard
+    ) -> CommitResult {
+        // The model ran asynchronously. A newer copy, including an identical
+        // string with different formatting, belongs to the writer.
+        guard board.changeCount == expectedChangeCount, board.string(forType: .string) == source else {
+            return .changed
         }
-        PasteboardAccess.writeString(lastOriginal)
-        // Point lastResult at the restored text so an immediate re-press is not
-        // treated as a fresh clipboard.
-        lastResult = lastOriginal
-        self.lastOriginal = nil
-        self.lastWriteChangeCount = nil
+        let original = PasteboardSnapshot(board)
+        guard board.changeCount == expectedChangeCount else { return .changed }
+        guard !Task.isCancelled, PasteboardSnapshot.replaceString(output, on: board, rollbackTo: original) else {
+            return .failed
+        }
+        let change = ClipboardChange(original: original, changeCount: board.changeCount)
+        lastWriteChangeCount = change.changeCount
+        return .written(change)
+    }
+
+    /// Restore all original representations, including rich text.
+    func undo(_ change: ClipboardChange, on board: NSPasteboard) -> RewriteUndoResult {
+        guard Self.canSafelyRestoreClipboard(
+            expectedChangeCount: change.changeCount,
+            currentChangeCount: board.changeCount
+        ) else { return .contentChanged }
+        let current = PasteboardSnapshot(board)
+        guard board.changeCount == change.changeCount else { return .contentChanged }
+        guard change.original.restore(to: board) else {
+            current.restore(to: board)
+            return .unavailable
+        }
+        lastWriteChangeCount = nil
         return .restored
     }
 

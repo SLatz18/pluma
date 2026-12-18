@@ -19,21 +19,24 @@ struct PlumaApp: App {
     /// (the user's Caps Lock key stops working until the other instance's 3 s
     /// poll re-applies it), and `startMonitoring()` installs a second competing
     /// event tap. Neither belongs in a test host, so both are skipped there.
-    static var isRunningTests: Bool {
+    nonisolated static var isRunningTests: Bool {
         ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
     }
 
     init() {
-        Preferences.migrateShortcutDefaultsIfNeeded()
-        Preferences.migrateCustomTTSEndpointIfNeeded()
-        OpenAIKey.migrateFromLegacyCustomTTSKeyIfNeeded()
+        if !Self.isRunningTests {
+            Preferences.migrateShortcutDefaultsIfNeeded()
+            Preferences.migrateCustomTTSEndpointIfNeeded()
+            OpenAIKey.migrateFromLegacyCustomTTSKeyIfNeeded()
+        }
         // A clean exit always clears our mapping, so finding it at launch means
         // the last run died. Reset to a known-good keyboard before anything
         // else: drop only our entry (never the user's other remaps) and clear a
         // Caps Lock the crash may have stranded on. The expander re-applies
         // moments later if the feature is still enabled.
-        if !Self.isRunningTests, CapsLockHIDRemap.isOurMappingPresent() {
-            try? CapsLockHIDRemap.clearOurMapping()
+        // The same read also collapses a mapping table an earlier build bloated
+        // with duplicates (see `CapsLockHIDRemap.table(fromDump:)`).
+        if !Self.isRunningTests, CapsLockHIDRemap.recoverAtLaunch() {
             CapsLockState.turnOff()
         }
 
@@ -59,7 +62,7 @@ struct PlumaApp: App {
         }
     }
 
-    // There is deliberately no `Settings` scene: the main window's sidebar
+    // There is deliberately no `Settings` scene: the main window
     // carries the settings pages, so one surface holds every control. ⌘, and
     // the menu bar's Settings… route there instead of opening a second window.
     // `Window` (not `WindowGroup`) keeps it a true single window — openWindow
@@ -81,7 +84,7 @@ struct PlumaApp: App {
                 .environmentObject(CapsLockExpander.shared)
         }
         .defaultSize(width: 980, height: 700)
-        .windowResizability(.contentMinSize)
+        .windowResizability(.contentSize)
         .windowToolbarStyle(.unifiedCompact(showsTitle: true))
         .commands {
             CommandGroup(replacing: .appSettings) {
@@ -89,19 +92,24 @@ struct PlumaApp: App {
             }
         }
 
-        MenuBarExtra("pluma", systemImage: "character.cursor.ibeam") {
+        MenuBarExtra {
             PlumaMenuBarView()
                 .environmentObject(autocomplete)
                 .environmentObject(dictation)
                 .environmentObject(reader)
                 .environmentObject(developer)
+        } label: {
+            // The label is the one view that is always alive, so it owns the
+            // hand-off from `applicationShouldHandleReopen`.
+            Label("pluma", image: "PlumaMark")
+                .modifier(OpenMainWindowOnRequest())
         }
         .menuBarExtraStyle(.menu)
     }
 }
 
 /// The app-menu Settings… item (⌘,). Opens the main window on the General
-/// settings page — settings live in the sidebar, not in a second window.
+/// settings page — both layouts share the same route.
 private struct OpenSettingsPageCommand: View {
     @Environment(\.openWindow) private var openWindow
 
@@ -115,12 +123,24 @@ private struct OpenSettingsPageCommand: View {
     }
 }
 
+private struct OpenMainWindowOnRequest: ViewModifier {
+    @Environment(\.openWindow) private var openWindow
+
+    func body(content: Content) -> some View {
+        content.onReceive(NotificationCenter.default.publisher(for: .plumaOpenMainWindow)) { _ in
+            openWindow(id: "main")
+            NSApp.activate(ignoringOtherApps: true)
+        }
+    }
+}
+
 private struct PlumaMenuBarView: View {
     @EnvironmentObject private var autocomplete: AutocompleteCoordinator
     @EnvironmentObject private var dictation: DictationController
     @EnvironmentObject private var reader: ReaderController
     @EnvironmentObject private var developer: DeveloperMode
     @Environment(\.openWindow) private var openWindow
+    @ObservedObject private var permissions = PermissionCenter.shared
 
     // A native menu renders its own type, so the rounded-title language
     // arrives here through iconography instead: each row wears its feature's
@@ -137,6 +157,16 @@ private struct PlumaMenuBarView: View {
         }
 
         Divider()
+
+        if permissions.hasMissingRequired {
+            Button {
+                PermissionGuideController.shared.begin(kinds: permissions.missingRequired)
+            } label: {
+                Label("Finish setup…", systemImage: "checkmark.shield")
+            }
+
+            Divider()
+        }
 
         Toggle(isOn: $autocomplete.isEnabled) {
             Label(

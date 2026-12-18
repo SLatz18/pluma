@@ -4,6 +4,45 @@ import XCTest
 
 @MainActor
 final class OpenAICredentialsTests: XCTestCase {
+    func testHostStartsWithoutAccessToTheInstalledAppsKey() throws {
+        guard PlumaApp.isRunningTests else { throw XCTSkip("Requires a hosted test") }
+        let credentials = OpenAICredentials.forCurrentProcess()
+        XCTAssertFalse(credentials.hasKey)
+        XCTAssertEqual(credentials.state, .missing)
+        #if DEBUG
+        // The live Reader catalog uses the direct provider, bypassing the UI fixture.
+        XCTAssertFalse(OpenAIKey.isPresent)
+        XCTAssertNil(OpenAIKey.current)
+        #endif
+    }
+
+    func testSuccessfulStatusNeedsAnActualModelList() {
+        for bad in ["<html>Log in</html>", "{}", #"{"data":[{}]}"#] {
+            guard case .unavailable = OpenAICredentialValidator.classify(statusCode: 200, data: Data(bad.utf8)) else {
+                return XCTFail("Accepted a response that was not a model list")
+            }
+        }
+        XCTAssertEqual(OpenAICredentialValidator.classify(
+            statusCode: 200, data: Data(#"{"data":[{"id":"fixture"}]}"#.utf8)
+        ), .valid)
+    }
+
+    func testClearingAnInferredCustomDestinationDoesNotEnableDefaultRequests() {
+        let suite = "Pluma.GatewayTests.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        Preferences.setCloudBaseURLString("https://example.invalid/v1", to: defaults)
+        let credentials = OpenAICredentials(
+            initialHasKey: false, defaults: defaults, hasStoredKey: { false },
+            keyProvider: { nil }, saveKey: { _ in }, clearKey: {}, validator: { _ in .valid }
+        )
+        XCTAssertTrue(credentials.useCustomEndpoint)
+        credentials.endpointBaseURLString = ""
+        XCTAssertFalse(credentials.isEndpointEntryValid)
+        XCTAssertThrowsError(try OpenAIEndpoint.url("responses", from: defaults))
+        XCTAssertThrowsError(try OpenAIEndpoint.websocketURL("realtime", from: defaults))
+    }
+
     func testSaveTrimsKeyPublishesReadyAndBumpsRevision() async {
         let store = CredentialMemoryStore()
         let credentials = makeCredentials(store: store, validation: .valid)
@@ -53,6 +92,19 @@ final class OpenAICredentialsTests: XCTestCase {
         XCTAssertEqual(credentials.state, .stored)
     }
 
+    func testInvalidCustomEndpointCannotValidateAnExistingKey() async {
+        let credentials = makeCredentials(store: CredentialMemoryStore(key: "test"), validation: .valid)
+        XCTAssertEqual(credentials.cloudTitle, "OpenAI")
+        credentials.useCustomEndpoint = true
+        XCTAssertEqual(credentials.cloudTitle, "Custom endpoint")
+        XCTAssertFalse(credentials.isEndpointEntryValid)
+        await credentials.validate()
+        XCTAssertNotEqual(credentials.state, .ready)
+        credentials.endpointBaseURLString = "https://example.com/v1"
+        await credentials.validate()
+        XCTAssertEqual(credentials.state, .ready)
+    }
+
     func testSaveFailureIsPublishedWithoutClaimingSuccess() async {
         let store = CredentialMemoryStore(saveError: CredentialFixtureError.saveDenied)
         let credentials = makeCredentials(store: store, validation: .valid)
@@ -88,7 +140,7 @@ final class OpenAICredentialsTests: XCTestCase {
         XCTAssertEqual(OpenAICredentialValidator.classify(statusCode: 200), .valid)
         XCTAssertEqual(
             OpenAICredentialValidator.classify(statusCode: 401),
-            .invalid("OpenAI rejected this key. Check the key and its project access.")
+            .invalid("The endpoint rejected this key. Check the key and its project access.")
         )
 
         let offline = OpenAICredentialValidator.classify(

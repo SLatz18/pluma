@@ -19,9 +19,9 @@ final class RewriteServiceProvider: NSObject {
         defaults: UserDefaults = .standard,
         timeout: TimeInterval = RewriteTimeouts.service,
         rewriteOperation: @escaping RewriteOperation = { provider, intent, text, ollamaModel in
-            try await RewriteRunner.rewrite(
-                provider: provider,
-                intent: intent,
+            try await RewriteRunner.runProvider(
+                provider,
+                directive: intent.directive,
                 text: text,
                 ollamaModel: ollamaModel
             )

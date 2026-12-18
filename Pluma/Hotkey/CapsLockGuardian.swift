@@ -30,7 +30,7 @@ enum CapsLockGuardian {
 
         let script = """
         cat > /dev/null; \
-        /usr/bin/hidutil property --set '{"UserKeyMapping":\(restoreJSON)}' > /dev/null 2>&1
+        /usr/bin/hidutil property --matching '\(CapsLockHIDRemap.keyboardMatch)' --set '{"UserKeyMapping":\(restoreJSON)}' > /dev/null 2>&1
         """
 
         let child = Process()

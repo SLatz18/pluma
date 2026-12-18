@@ -47,7 +47,7 @@ struct CleanupComparisonView: View {
         VStack(alignment: .leading, spacing: 3) {
             Text("Compare transcription and cleanup")
                 .font(.headline)
-            Text("Records once, transcribes that single recording with both engines, then runs each transcript through both cleanup models. Neither transcriber gets the on-screen terms, and on-device runs never overlap each other, so no result is handicapped by the way it was measured.")
+            Text("Compare uses a temporary audio file and sends the recording and transcripts to \(credentials.cloudTitle), even when normal dictation is on device. It excludes screen context.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
         }

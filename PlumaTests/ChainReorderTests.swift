@@ -23,8 +23,36 @@ final class ChainReorderTests: XCTestCase {
 
         func prepare() async {}
         func start(contextStrings: @Sendable () async -> [String]) async throws {}
+        func stopCapture() -> Bool { false }
         func finish() async -> String { "" }
         func cancel() async {}
+    }
+
+    func testChangingSamplesNeverOverwritesADraft() {
+        let model = RewriteViewModel(defaults: makeDefaults())
+        let first = model.inputText
+        model.nextSample()
+        XCTAssertNotEqual(model.inputText, first)
+        model.nextSample()
+        XCTAssertEqual(model.inputText, first)
+        model.inputText = "My writing"
+        XCTAssertFalse(model.canCycleSample)
+        model.nextSample()
+        XCTAssertEqual(model.inputText, "My writing")
+    }
+
+    func testResetRestoresRecipeOrderAndKeepsDraft() {
+        let defaults = makeDefaults()
+        let original: [RewriteIntent] = [.grammar, .shorten]
+        Preferences.saveChain(original, to: defaults)
+        let model = RewriteViewModel(defaults: defaults)
+        model.inputText = "My writing"
+        model.toggleInChain(.shorten)
+        model.toggleInChain(.improve)
+        model.resetRecipe(to: original)
+        XCTAssertEqual(model.chain, original)
+        XCTAssertEqual(Preferences.chain(from: defaults), original)
+        XCTAssertEqual(model.inputText, "My writing")
     }
 
     // MARK: Rewrite chain
@@ -243,6 +271,17 @@ final class ChainReorderTests: XCTestCase {
         writing.setOllamaModel("qwen3:4b")
         try await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(dictation.ollamaModel, "qwen3:4b")
+    }
+
+    func testCleanupLoadsLocalChoicesWithoutSwitchingWritingOrLosingSavedModel() async {
+        let defaults = makeDefaults()
+        defaults.set(RewriteProviderChoice.appleIntelligence.rawValue, forKey: Preferences.providerKey)
+        defaults.set("retired-model", forKey: Preferences.ollamaModelKey)
+        let writing = RewriteViewModel(defaults: defaults, fetchModels: { ["installed"] })
+        await writing.refreshCleanupModels()
+        XCTAssertEqual(writing.provider, .appleIntelligence)
+        XCTAssertEqual(writing.ollamaModelOptions, ["retired-model", "installed"])
+        XCTAssertEqual(Preferences.ollamaModel(from: defaults), "retired-model")
     }
 
     func testOllamaPickerOptionsAlwaysContainStoredModel() {

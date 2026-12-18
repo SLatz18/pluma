@@ -6,7 +6,11 @@ struct OverviewView: View {
     @EnvironmentObject private var model: RewriteViewModel
     @EnvironmentObject private var autocomplete: AutocompleteCoordinator
     @EnvironmentObject private var dictation: DictationController
+    @State private var inputName = "System default"
     @EnvironmentObject private var reader: ReaderController
+
+    @Environment(\.compactWindow) private var compact
+    @EnvironmentObject private var selectionRewrite: SelectionRewriteController
 
     var body: some View {
         DSPage(
@@ -14,36 +18,44 @@ struct OverviewView: View {
             subtitle: "Features, permissions, and readiness at a glance.",
             eyebrow: "pluma"
         ) {
-            DSSection(
-                "Features",
-                detail: "Open a feature to use or configure it. Shared writing and privacy choices live in Settings."
-            ) {
-                ForEach(FeatureDefinition.all) { feature in
-                    featureCard(feature)
-                }
-            }
+            PermissionSetupSection()
 
-            DSSection("Shared configuration") {
-                VStack(spacing: 0) {
-                    DSSharedSettingLink(
-                        title: "AI engines and models",
-                        value: model.provider.title,
-                        systemImage: "brain",
-                        destination: .ai,
-                        focus: .aiWriting
-                    )
-                    DSRowDivider()
-                    DSSharedSettingLink(
-                        title: "Privacy and stored data",
-                        value: privacySummary,
-                        systemImage: "hand.raised",
-                        destination: .privacy
-                    )
+            if compact {
+                compactOverview
+            } else {
+                DSSection(
+                    "Features",
+                    detail: "Open a feature to use or configure it. Shared writing and privacy choices live in Settings."
+                ) {
+                    ForEach(FeatureDefinition.all) { feature in
+                        featureCard(feature)
+                    }
                 }
-                .dsCard()
+
+                DSSection("Shared configuration") {
+                    VStack(spacing: 0) {
+                        DSSharedSettingLink(
+                            title: "AI engines and models",
+                            value: model.provider.title,
+                            systemImage: "brain",
+                            destination: .ai,
+                            focus: .aiWriting
+                        )
+                        DSRowDivider()
+                        DSSharedSettingLink(
+                            title: "Privacy and stored data",
+                            value: privacySummary,
+                            systemImage: "hand.raised",
+                            destination: .privacy
+                        )
+                    }
+                    .dsCard()
+                }
             }
         }
         .accessibilityIdentifier("overview-page")
+        .onAppear { PermissionCenter.shared.beginPolling() }
+        .onDisappear { PermissionCenter.shared.endPolling() }
         .task {
             await model.refreshStatus()
         }
@@ -138,7 +150,7 @@ struct OverviewView: View {
                 : DS.Tone.success
         case .autocomplete:
             switch autocomplete.activity {
-            case .needsPermission: .attention
+            case .needsPermission, .unavailable: .attention
             case .watching, .suggesting: .success
             case .off: .neutral
             }
@@ -174,6 +186,7 @@ struct OverviewView: View {
             return switch autocomplete.activity {
             case .off: feature.disabledStatus
             case .needsPermission: "Needs Accessibility access"
+            case .unavailable: "Tab to accept unavailable"
             case .watching: feature.enabledStatus
             case .suggesting: "Suggestion showing"
             }
@@ -201,9 +214,113 @@ struct OverviewView: View {
     }
 
     private var privacySummary: String {
-        if model.provider == .appleIntelligence {
-            return "On-device writing model"
+        let cloudDictation = dictation.provider == .openAI ||
+            ((dictation.cleanupEnabled || dictation.draftReplyEnabled) && dictation.cleanupProvider == .openAI)
+        if (dictation.isEnabled && cloudDictation) || (reader.isEnabled && reader.speechProvider == .openAI) {
+            return "Uses \(OpenAIEndpoint.destinationName())"
         }
-        return "Loopback writing model"
+        return model.provider == .ollama ? "Local processing with Ollama" : "On-device processing"
     }
+
+    private var compactOverview: some View {
+        VStack(alignment: .leading, spacing: DS.Spacing.large) {
+            HStack {
+                CompactTitle(page: .overview)
+                Button {
+                    MainNavigation.shared.select(.ai)
+                } label: {
+                    HStack(spacing: DS.Spacing.small) {
+                        Label("AI & models", systemImage: "sparkles")
+                        Image(systemName: "chevron.right").font(.caption)
+                    }
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(DS.Compact.accent)
+                    .padding(.horizontal, DS.Spacing.medium)
+                    .frame(minHeight: 32)
+                    .background(DS.Compact.accent.opacity(0.11), in: Capsule())
+                    .overlay(Capsule().strokeBorder(DS.Compact.border))
+                }
+                .fixedSize()
+                .buttonStyle(.plain)
+                .help("Writing engine: \(model.provider.title)")
+                .accessibilityIdentifier("shared-setting-ai")
+            }
+            VStack(spacing: 0) {
+                ForEach(FeatureDefinition.all) { feature in
+                    if feature.id != .rewrite { Divider() }
+                    Button {
+                        selection = MainPage(feature.id)
+                    } label: {
+                        HStack(spacing: DS.Spacing.medium) {
+                            DSIconTile(systemImage: feature.symbolName, tint: feature.tint.color,
+                                       size: 36, symbolSize: 16)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(feature.name).font(.body.weight(.semibold))
+                                Text(summary(feature)).font(.callout).foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                            }
+                            Spacer()
+                            Text(shortcut(feature.id)).font(.callout.weight(.medium))
+                                .padding(.horizontal, 8).padding(.vertical, 4)
+                                .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: DS.Radius.badge))
+                            Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+                        }
+                        .frame(minHeight: 72)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("overview-\(feature.id.rawValue)")
+                }
+            }
+            .padding(.horizontal, DS.Spacing.large)
+            .compactSurface()
+            Button {
+                selection = .privacy
+            } label: {
+                HStack(spacing: DS.Spacing.small) {
+                    Label("Review permissions", systemImage: "checkmark.shield")
+                    Image(systemName: "chevron.right").font(.caption)
+                    Spacer()
+                    Text(privacySummary)
+                }
+                .contentShape(Rectangle())
+            }
+            .accessibilityIdentifier("shared-setting-privacy")
+            .buttonStyle(.plain)
+            .font(.callout)
+            .foregroundStyle(.secondary)
+        }
+        .task(id: dictation.isEnabled) {
+            guard dictation.isEnabled else { return }
+            while !Task.isCancelled {
+                inputName = MicrophoneSelection.displayName(
+                    preferred: dictation.microphoneUID,
+                    available: MicrophoneSelection.availableMicrophones(),
+                    systemID: MicrophoneSelection.systemID,
+                    recordingID: dictation.recordingInputID
+                )
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+    }
+
+    private func summary(_ feature: FeatureDefinition) -> String {
+        guard tone(feature) == .success else { return status(feature) }
+        switch feature.id {
+        case .rewrite: return model.chainDisplay
+        case .autocomplete: return autocomplete.inlineSuggestions ? "Inline suggestions" : "Popup suggestions"
+        case .dictation: return dictation.activity == .idle ? inputName : status(feature)
+        case .reader: return "\(reader.voiceLabel) · \(reader.speedLabel)"
+        }
+    }
+
+    private func shortcut(_ id: FeatureDefinition.ID) -> String {
+        switch id {
+        case .rewrite: selectionRewrite.shortcut.display
+        case .autocomplete: "Tab"
+        case .dictation: dictation.shortcut.display
+        case .reader: reader.shortcut.display
+        }
+    }
+
 }

@@ -44,7 +44,9 @@ enum DebugLog {
     static let url: URL = {
         // Keyed off the bundle name so two installs of this app (a release copy
         // and a renamed test build) don't truncate each other's log.
-        let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Pluma"
+        let name = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
+            ? (Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Pluma")
+            : "PlumaTests"
         let directory = FileManager.default
             .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appending(path: name, directoryHint: .isDirectory)
