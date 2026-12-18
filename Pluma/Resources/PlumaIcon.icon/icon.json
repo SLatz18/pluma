@@ -1,0 +1,17 @@
+{
+  "fill" : { "solid" : "extended-srgb:0.10980,0.10980,0.10980,1.00000" },
+  "groups" : [
+    {
+      "layers" : [
+        {
+          "glass" : false,
+          "image-name" : "Pluma.svg",
+          "name" : "Pluma",
+          "position" : { "scale" : 0.76, "translation-in-points" : [ 0, 0 ] }
+        }
+      ],
+      "specular" : false
+    }
+  ],
+  "supported-platforms" : { "squares" : [ "macOS" ] }
+}

@@ -13,6 +13,12 @@ final class DesignSystemTests: XCTestCase {
         XCTAssertEqual(wordmark.size, NSSize(width: 90, height: 31))
     }
 
+    func testAppUsesCompiledNativeIconInsteadOfLegacyPaddedTile() throws {
+        let info = try XCTUnwrap(Bundle.main.infoDictionary)
+        XCTAssertEqual(info["CFBundleIconName"] as? String, "PlumaIcon")
+        XCTAssertNotNil(Bundle.main.url(forResource: "PlumaIcon", withExtension: "icns"))
+    }
+
     func testFeatureDefinitionsCoverEveryFeatureExactlyOnce() {
         XCTAssertEqual(
             Set(FeatureDefinition.all.map(\.id)),

@@ -148,6 +148,7 @@
 		CB3984CF36F964697D5B0E84 /* RewriteFeedbackController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 090A077D025D2D6EF0972D0E /* RewriteFeedbackController.swift */; };
 		CBFDDB1928750E21308CF0DC /* RewriteTimeouts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7720212E9E5631F040387180 /* RewriteTimeouts.swift */; };
 		CCA36B91D2812ABC21176FCB /* GlobalShortcut.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10933E9DB5939D11C1F7F19 /* GlobalShortcut.swift */; };
+		CDC0E3E5CB34B0107D62EBA0 /* PlumaIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 895704CF40312F8E0B9CC573 /* PlumaIcon.icon */; };
 		CDCC6A551DDF813B1E66EB2C /* GhostTextView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24C0D90B7A3DDBD070D0A716 /* GhostTextView.swift */; };
 		CE3E0018F3C13BBCA9F3EC13 /* FeatureDefinition.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37B5D69F8213977909E48047 /* FeatureDefinition.swift */; };
 		CFA394DE522D9A0A343E4232 /* CaretResolverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F92FBCC3A833E5AB79844979 /* CaretResolverTests.swift */; };
@@ -293,6 +294,7 @@
 		83210C17AA6C5F8B68DFF605 /* HotkeyManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HotkeyManager.swift; sourceTree = "<group>"; };
 		84FF3614732873A2282CA8D4 /* DebugLogLevelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DebugLogLevelTests.swift; sourceTree = "<group>"; };
 		862C9C8BA2AC430416228D6D /* PromptComposerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PromptComposerTests.swift; sourceTree = "<group>"; };
+		895704CF40312F8E0B9CC573 /* PlumaIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = PlumaIcon.icon; sourceTree = "<group>"; };
 		8BE7EDD290841522EEDA56C9 /* ReaderController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderController.swift; sourceTree = "<group>"; };
 		8D270BCC126787DB5A1D388A /* CompletionSuggestion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompletionSuggestion.swift; sourceTree = "<group>"; };
 		900C7335BAFD17693F5C0FDB /* MicrophoneSelection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MicrophoneSelection.swift; sourceTree = "<group>"; };
@@ -679,6 +681,7 @@
 			isa = PBXGroup;
 			children = (
 				1D50F272CCC074CA6FA9C24B /* Assets.xcassets */,
+				895704CF40312F8E0B9CC573 /* PlumaIcon.icon */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -808,6 +811,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				15C486F4AACDC19683A065A8 /* Assets.xcassets in Resources */,
+				CDC0E3E5CB34B0107D62EBA0 /* PlumaIcon.icon in Resources */,
 				F3EED12DBCB1E4B2B92DA81B /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -1084,7 +1088,7 @@
 		6AD52EA8E90BA4CC1935E517 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_APPICON_NAME = PlumaIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = Pluma/Pluma.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
@@ -1109,7 +1113,7 @@
 		6EB2BB8113A4F90B3E185785 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_APPICON_NAME = PlumaIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = Pluma/Pluma.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
