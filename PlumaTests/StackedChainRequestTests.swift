@@ -48,6 +48,7 @@ final class StackedChainRequestTests: XCTestCase {
 
         func prepare() async {}
         func start(contextStrings: @Sendable () async -> [String]) async throws {}
+        func stopCapture() -> Bool { false }
         func finish() async -> String { "" }
         func cancel() async {}
     }

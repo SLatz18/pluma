@@ -603,7 +603,7 @@ struct DictationView: View {
         // Reply drafting still uses this provider when speech cleanup is off.
         if !controller.cleanupProvider.isLocal {
             return controller.draftReplyEnabled
-                ? "Send text and reply context to \(OpenAIEndpoint.destinationName())."
+                ? "Drafts send your intent, thread and any style inputs to \(OpenAIEndpoint.destinationName()), even with cleanup off."
                 : "Send transcripts to \(OpenAIEndpoint.destinationName()) for cleanup."
         }
         return controller.draftReplyEnabled

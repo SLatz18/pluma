@@ -4,11 +4,13 @@ import Foundation
 enum OpenAITranscriptionError: LocalizedError {
     case missingKey
     case noAudioFormat
+    case routeChanged
 
     var errorDescription: String? {
         switch self {
         case .missingKey: "Add your OpenAI API key in settings"
         case .noAudioFormat: "No compatible audio format for dictation"
+        case .routeChanged: "The endpoint or key changed. Start dictation again."
         }
     }
 }
@@ -32,14 +34,17 @@ final class OpenAITranscriptionEngine: DictationTranscribing {
     var onVolatileText: ((String) -> Void)?
 
     private let session: URLSession
+    private let currentRoute: OpenAITranscriptionRoute.Provider
+    private var route: OpenAITranscriptionRoute?
+    private var generation = 0
     private var socket: URLSessionWebSocketTask?
     private var capture: AudioCaptureSession?
     var inputLevel: Float { capture?.inputLevel ?? 0 }
     var inputID: String? { capture?.inputID }
-    private var pumpTask: Task<Data, Never>?
+    private var pumpTask: Task<Data, Error>?
     private var receiveTask: Task<Void, Never>?
+    private var retryTask: Task<String, Error>?
 
-    private var recordedSamples = Data()
     private var liveText = ""
     private var finalTranscript: String?
     private var keywords: [String] = []
@@ -50,8 +55,12 @@ final class OpenAITranscriptionEngine: DictationTranscribing {
     // response.
     private static let completionTimeout: Duration = .seconds(10)
 
-    init(session: URLSession = .shared) {
+    init(
+        session: URLSession = .shared,
+        currentRoute: @escaping OpenAITranscriptionRoute.Provider = { try OpenAITranscriptionRoute() }
+    ) {
         self.session = session
+        self.currentRoute = currentRoute
     }
 
     func prepare() async {
@@ -61,7 +70,17 @@ final class OpenAITranscriptionEngine: DictationTranscribing {
     }
 
     func start(contextStrings: @Sendable () async -> [String]) async throws {
-        guard let key = OpenAIKey.current else {
+        try Task.checkCancellation()
+        reset()
+        let turn = generation
+        var started = false
+        defer {
+            if !started, generation == turn { reset() }
+        }
+        let route: OpenAITranscriptionRoute
+        do {
+            route = try currentRoute()
+        } catch OpenAITranscriptionError.missingKey {
             availability = .unsupported(OpenAITranscriptionError.missingKey.localizedDescription)
             throw OpenAITranscriptionError.missingKey
         }
@@ -69,12 +88,8 @@ final class OpenAITranscriptionEngine: DictationTranscribing {
             throw OpenAITranscriptionError.noAudioFormat
         }
 
-        recordedSamples = Data()
-        liveText = ""
-        finalTranscript = nil
-        socketFailed = false
-
-        let request = try Self.realtimeRequest(key: key)
+        self.route = route
+        let request = try route.realtimeRequest()
 
         // The microphone opens before the socket is configured for the same
         // reason it opens before OCR runs: the stream buffers, so nothing spoken
@@ -84,72 +99,137 @@ final class OpenAITranscriptionEngine: DictationTranscribing {
         let stream = try capture.start()
 
         let socket = session.webSocketTask(with: request)
+        socket.delegate = OpenAIEndpoint.NoRedirects.shared
         self.socket = socket
         socket.resume()
-        startReceiving(from: socket)
+        startReceiving(from: socket, turn: turn)
 
-        keywords = PCM16Audio.sanitizedKeywords(await contextStrings())
-        try? await socket.send(
-            .data(Self.sessionUpdateData(keywords: keywords))
-        )
+        let terms = await contextStrings()
+        try checkTurn(turn)
+        keywords = PCM16Audio.sanitizedKeywords(terms)
+        do {
+            try await socket.send(.data(Self.sessionUpdateData(keywords: keywords)))
+        } catch {
+            try checkTurn(turn)
+            markSocketFailed()
+        }
+        try checkTurn(turn)
 
         pumpTask = Task { [weak self] in
             var recorded = Data()
             for await audio in stream {
+                guard let self, generation == turn, !Task.isCancelled else { throw CancellationError() }
+                do {
+                    try route.requireCurrent(currentRoute)
+                } catch {
+                    stopCapture()
+                    closeSocket()
+                    throw error
+                }
                 guard let samples = PCM16Audio.samples(from: audio.buffer) else { continue }
                 recorded.append(samples)
+                guard !socketFailed else { continue }
                 do {
                     try await socket.send(.data(Self.appendData(samples: samples)))
                 } catch {
-                    self?.markSocketFailed(error)
+                    guard generation == turn, !Task.isCancelled else { throw CancellationError() }
+                    markSocketFailed()
                 }
             }
             return recorded
         }
+        started = true
     }
 
     func finish() async throws -> String {
-        capture?.stop()
-        capture = nil
-
-        recordedSamples = await pumpTask?.value ?? Data()
+        guard let route else { throw CancellationError() }
+        let turn = generation
+        defer {
+            // An old finish may resume after cancellation and another start.
+            if generation == turn { reset() }
+        }
+        stopCapture()
+        try checkTurn(turn)
+        let recordedSamples = try await pumpTask?.value ?? Data()
+        try checkTurn(turn)
         pumpTask = nil
 
         if let socket, !socketFailed {
-            try? await socket.send(.data(Self.commitData()))
-            await waitForFinalTranscript()
+            do {
+                try await socket.send(.data(Self.commitData()))
+            } catch {
+                try checkTurn(turn)
+                markSocketFailed()
+            }
+            try await waitForFinalTranscript(turn: turn)
         }
 
+        try checkTurn(turn)
         let transcript = finalTranscript.map(DictationTranscript.assemble) ?? ""
-        teardown()
+        closeSocket()
         guard transcript.isEmpty, !recordedSamples.isEmpty else { return transcript }
-        return try await OpenAIFileTranscriber.transcribe(
-            wav: PCM16Audio.wav(from: recordedSamples), keywords: keywords, session: session
-        )
+        let retry = Task { [keywords, session, currentRoute] in
+            try Task.checkCancellation()
+            return try await OpenAIFileTranscriber.transcribe(
+                wav: PCM16Audio.wav(from: recordedSamples), keywords: keywords, session: session,
+                pinnedRoute: route, currentRoute: currentRoute
+            )
+        }
+        retryTask = retry
+        let result = try await withTaskCancellationHandler {
+            try await retry.value
+        } onCancel: {
+            retry.cancel()
+        }
+        try checkTurn(turn)
+        return result
     }
 
     func cancel() async {
-        capture?.stop()
-        capture = nil
+        reset()
+    }
+
+    private func checkTurn(_ turn: Int) throws {
+        guard turn == generation, let route else { throw CancellationError() }
+        try route.requireCurrent(currentRoute)
+    }
+
+    @discardableResult
+    func stopCapture() -> Bool {
+        guard let capture else { return false }
+        self.capture = nil
+        capture.stop()
+        return true
+    }
+
+    private func reset() {
+        generation &+= 1
+        stopCapture()
         pumpTask?.cancel()
         pumpTask = nil
-        teardown()
-        recordedSamples = Data()
+        retryTask?.cancel()
+        retryTask = nil
+        closeSocket()
+        route = nil
+        keywords = []
         liveText = ""
         finalTranscript = nil
+        socketFailed = false
     }
 
     // MARK: - Socket
 
-    private func startReceiving(from socket: URLSessionWebSocketTask) {
+    private func startReceiving(from socket: URLSessionWebSocketTask, turn: Int) {
         receiveTask = Task { [weak self] in
             while !Task.isCancelled {
                 do {
                     let message = try await socket.receive()
+                    guard self?.generation == turn, !Task.isCancelled else { return }
                     guard let text = Self.text(of: message) else { continue }
                     self?.handle(event: text)
                 } catch {
-                    self?.markSocketFailed(error)
+                    guard self?.generation == turn, !Task.isCancelled else { return }
+                    self?.markSocketFailed()
                     return
                 }
             }
@@ -169,31 +249,31 @@ final class OpenAITranscriptionEngine: DictationTranscribing {
             onVolatileText?(DictationTranscript.assemble(liveText))
         case "conversation.item.input_audio_transcription.completed":
             finalTranscript = event.transcript
-        case "error":
-            DebugLog.log("realtime error: \(event.error?.message ?? "unknown")", at: .quiet)
-            socketFailed = true
+        case "error", "conversation.item.input_audio_transcription.failed":
+            markSocketFailed()
         default:
             break
         }
     }
 
-    private func markSocketFailed(_ error: Error) {
+    private func markSocketFailed() {
         guard !socketFailed else { return }
         socketFailed = true
-        DebugLog.log("realtime socket failed: \(error.localizedDescription)", at: .quiet)
+        DebugLog.log("realtime transcription failed", at: .quiet)
     }
 
     // Polled rather than continuation-based on purpose: the socket can finish,
     // fail, or say nothing at all, and a 50ms poll cannot leak or double-resume
     // the way three racing paths into one continuation can.
-    private func waitForFinalTranscript() async {
+    private func waitForFinalTranscript(turn: Int) async throws {
         let deadline = ContinuousClock.Instant.now + Self.completionTimeout
         while finalTranscript == nil, !socketFailed, ContinuousClock.Instant.now < deadline {
-            try? await Task.sleep(for: .milliseconds(50))
+            try checkTurn(turn)
+            try await Task.sleep(for: .milliseconds(50))
         }
     }
 
-    private func teardown() {
+    private func closeSocket() {
         receiveTask?.cancel()
         receiveTask = nil
         socket?.cancel(with: .goingAway, reason: nil)
@@ -201,15 +281,6 @@ final class OpenAITranscriptionEngine: DictationTranscribing {
     }
 
     // MARK: - Payloads
-
-    nonisolated static func realtimeRequest(key: String) throws -> URLRequest {
-        var request = URLRequest(
-            url: try OpenAIEndpoint.websocketURL("realtime?intent=transcription")
-        )
-        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-        request.setValue("realtime=v1", forHTTPHeaderField: "OpenAI-Beta")
-        return request
-    }
 
     // turn_detection is explicitly null, not omitted: push-to-talk already knows
     // exactly where the turn ends, so letting a voice-activity detector guess
@@ -266,14 +337,9 @@ final class OpenAITranscriptionEngine: DictationTranscribing {
     }
 
     private struct RealtimeEvent: Decodable {
-        struct ErrorBody: Decodable {
-            let message: String?
-        }
-
         let type: String
         let delta: String?
         let transcript: String?
-        let error: ErrorBody?
     }
 
 }

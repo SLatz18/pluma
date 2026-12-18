@@ -58,13 +58,33 @@ enum OpenAIEndpoint {
 
     /// The realtime API upgrades the same host to a websocket.
     static func websocketURL(_ pathAndQuery: String, from defaults: UserDefaults = .standard) throws -> URL {
-        let base = try baseURL(from: defaults)
-        var components = URLComponents(url: base, resolvingAgainstBaseURL: false)!
-        components.scheme = "wss"
+        try websocketURL(pathAndQuery, base: baseURL(from: defaults))
+    }
+
+    /// A single validated base serves both the live socket and its file retry.
+    static func websocketURL(_ pathAndQuery: String, base: URL) throws -> URL {
         let split = pathAndQuery.split(separator: "?", maxSplits: 1)
-        components.path = (components.path as NSString).appendingPathComponent(String(split[0]))
+        guard let path = split.first, !path.isEmpty,
+              var components = URLComponents(
+                url: base.appendingPathComponent(String(path)), resolvingAgainstBaseURL: false
+              ) else { throw InvalidAddress() }
+        components.scheme = "wss"
         components.query = split.count > 1 ? String(split[1]) : nil
-        return components.url!
+        guard let url = components.url else { throw InvalidAddress() }
+        return url
+    }
+
+    /// Audio must stay on the selected service even if a gateway redirects.
+    final class NoRedirects: NSObject, URLSessionTaskDelegate {
+        static let shared = NoRedirects()
+
+        func urlSession(
+            _ session: URLSession, task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+            completionHandler: @escaping @Sendable (URLRequest?) -> Void
+        ) {
+            completionHandler(nil)
+        }
     }
 }
 

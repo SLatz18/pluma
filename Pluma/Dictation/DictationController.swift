@@ -382,12 +382,21 @@ final class DictationController: ObservableObject {
         }
         savedElement = element
 
-        // Kick off the thread capture while the mic is still warming up, so it
-        // is usually finished before the user stops talking. Nothing is stored;
-        // the task's value is read once at release and then dropped.
-        if mode == .draftReply, Preferences.conversationAwarenessActive(from: defaults) {
-            conversationTask = Task.detached(priority: .userInitiated) {
-                await ConversationContextProvider.capture()
+        // Bind both kinds of context to the field resolved for this press.
+        // Resolve its window in parallel with mic startup, before the speech
+        // engine asks for terms. A late request cannot choose a different app.
+        let useScreen = Preferences.screenContextEnabled(from: defaults)
+        let useThread = mode == .draftReply && Preferences.conversationAwarenessActive(from: defaults)
+        let field = ConversationContextProvider.Field(element: element) { [weak self] in
+            guard let self, self.isSessionActive, self.sessionID == session else { return false }
+            return useThread ? Preferences.conversationAwarenessActive(from: self.defaults)
+                             : Preferences.screenContextEnabled(from: self.defaults)
+        }
+        let window = useScreen ? Task { await field.resolve() } : nil
+        if useThread {
+            conversationTask = Task {
+                guard let target = await window?.value else { return nil }
+                return await ConversationContextProvider.capture(in: target)
             }
         } else {
             conversationTask = nil
@@ -411,12 +420,11 @@ final class DictationController: ObservableObject {
         // and that has to be true at every log level.
         DebugLog.log("dictation session started via \(provider.rawValue)", at: .quiet)
 
-        let useScreenContext = Preferences.screenContextEnabled(from: defaults)
         let start = Task { [engine] in
             try Task.checkCancellation()
             try await engine.start(contextStrings: {
-                guard useScreenContext else { return [] }
-                guard let text = await ScreenContextProvider.surroundingText() else { return [] }
+                guard let target = await window?.value, !Task.isCancelled,
+                      let text = await ScreenContextProvider.surroundingText(in: target) else { return [] }
                 return ScreenContextProvider.contextualStrings(from: text)
             })
         }
@@ -451,12 +459,7 @@ final class DictationController: ObservableObject {
     private func endListening() async {
         guard isSessionActive else { return }
 
-        // Release can arrive before start() has finished wiring the analyzer;
-        // tearing down mid-start would lose the session, so defer instead.
-        if isStarting {
-            stopRequested = true
-            return
-        }
+        guard !isFinishing, !(isStarting && stopRequested) else { return }
 
         if let pressedAt, ContinuousClock.Instant.now - pressedAt < Self.minimumHold {
             let anchor = chipAnchor
@@ -465,11 +468,23 @@ final class DictationController: ObservableObject {
             return
         }
 
+        // Input ends at key-up, even if the speech format, context or socket
+        // is still starting. Defer draining buffered audio, never the stop.
+        if isStarting {
+            guard engine.stopCapture() else {
+                cancelSession()
+                return
+            }
+            stopRequested = true
+            activity = .tidying
+            showHUD(message: "Transcribing…", systemImage: "waveform")
+            return
+        }
+
         // The session stays active until the text lands, so a second press and
         // release inside that window arrives here again. Finishing twice
         // finalizes an analyzer that is already finalizing and inserts the
         // transcript twice.
-        guard !isFinishing else { return }
         isFinishing = true
 
         if let pressedAt {
@@ -593,7 +608,9 @@ final class DictationController: ObservableObject {
 
         let session = sessionID
         guard let conversation = await conversationTask?.value,
-              session == sessionID, isFinishing, draftReplyEnabled else {
+              await conversation.target.isCurrent(),
+              session == sessionID, isFinishing, draftReplyEnabled,
+              Preferences.conversationAwarenessActive(from: defaults) else {
             DebugLog.log("draft mode: no conversation context; inserting plain dictation", at: .quiet)
             return nil
         }
@@ -612,6 +629,8 @@ final class DictationController: ObservableObject {
                 memory: memoryDigest,
                 styleProfile: profile
             )
+            guard await conversation.target.isCurrent(), session == sessionID, isFinishing,
+                  draftReplyEnabled, Preferences.conversationAwarenessActive(from: defaults) else { return nil }
             DebugLog.log(
                 "drafted reply: \(draft.count) chars from \(conversation.source.rawValue) context"
             )

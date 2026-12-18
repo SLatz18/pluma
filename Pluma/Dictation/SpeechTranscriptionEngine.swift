@@ -162,11 +162,18 @@ final class SpeechTranscriptionEngine: DictationTranscribing {
         }
     }
 
+    @discardableResult
+    func stopCapture() -> Bool {
+        guard let capture else { return false }
+        self.capture = nil
+        capture.stop()
+        return true
+    }
+
     // Ends the session and returns everything that was finalized.
     func finish() async -> String {
         let session = generation
-        capture?.stop()
-        capture = nil
+        stopCapture()
 
         isDrained = false
         let drain = Task { [weak self] in
@@ -209,8 +216,7 @@ final class SpeechTranscriptionEngine: DictationTranscribing {
 
     func cancel() async {
         generation += 1
-        capture?.stop()
-        capture = nil
+        stopCapture()
         resultsTask?.cancel()
         resultsTask = nil
         let outgoing = analyzer

@@ -3,6 +3,58 @@ import XCTest
 
 final class ConversationContextTests: XCTestCase {
 
+    // MARK: Request isolation
+
+    func testDisabledContextReadsNeitherAXNorOCR() async {
+        let result = await ConversationContextProvider.captureText(
+            isCurrent: { false },
+            accessibility: { XCTFail("Disabled context read the AX tree"); return [] },
+            ocr: { XCTFail("Disabled context requested a screenshot"); return nil }
+        )
+        XCTAssertNil(result)
+    }
+
+    func testFocusLossOrDisabledContextDropsAXTextBeforeFallback() async {
+        var current = true
+        let result = await ConversationContextProvider.captureText(
+            isCurrent: { current },
+            accessibility: {
+                current = false
+                return [String(repeating: "a", count: 220)]
+            },
+            ocr: { XCTFail("Must not switch to another window"); return nil }
+        )
+        XCTAssertNil(result)
+    }
+
+    func testFocusLossDuringOCRDiscardsResult() async {
+        var current = true
+        let result = await ConversationContextProvider.captureText(
+            isCurrent: { current }, accessibility: { [] },
+            ocr: {
+                current = false
+                return "Other conversation"
+            }
+        )
+        XCTAssertNil(result)
+    }
+
+    func testRepeatedRequestsReadFreshTextEvenInSameWindow() async {
+        var reads = 0
+        for expected in ["first", "second"] {
+            let result = await ConversationContextProvider.captureText(
+                isCurrent: { true },
+                accessibility: {
+                    reads += 1
+                    return [String(repeating: expected, count: 45)]
+                },
+                ocr: { XCTFail("Expected useful AX text"); return nil }
+            )
+            XCTAssertEqual(result?.text, String(repeating: expected, count: 45))
+        }
+        XCTAssertEqual(reads, 2)
+    }
+
     // MARK: Line normalization
 
     func testConsecutiveDuplicatesCollapse() {

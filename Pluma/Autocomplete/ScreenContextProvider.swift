@@ -2,6 +2,25 @@ import AppKit
 import ScreenCaptureKit
 import Vision
 
+// AX and ScreenCaptureKit both report window geometry in screen points.
+// An app can own several windows with the same title or the same bounds.
+// Never resolve an ambiguous match by z-order, size or a title alone.
+struct ContextWindow: Equatable, Sendable {
+    let pid: pid_t
+    let frame: CGRect
+    let title: String?
+
+    func matchingIndex(in windows: [ContextWindow]) -> Int? {
+        guard pid > 0, !frame.isEmpty, !frame.isInfinite else { return nil }
+        let matches = windows.indices.filter {
+            windows[$0].pid == pid && windows[$0].frame == frame
+        }
+        guard matches.count == 1, let index = matches.first,
+              (windows[index].title ?? "") == (title ?? "") else { return nil }
+        return index
+    }
+}
+
 @MainActor
 final class ScreenContextProvider {
     static let shared = ScreenContextProvider()
@@ -50,26 +69,23 @@ final class ScreenContextProvider {
 
     // Runs off the main actor: capture plus OCR take a few hundred
     // milliseconds and must never stall the UI.
-    nonisolated static func surroundingText() async -> String? {
-        guard CGPreflightScreenCaptureAccess() else { return nil }
-        guard
-            let frontmost = NSWorkspace.shared.frontmostApplication,
-            let frontmostBundleID = frontmost.bundleIdentifier,
-            frontmostBundleID != Bundle.main.bundleIdentifier
-        else { return nil }
+    @concurrent static func surroundingText(
+        in target: ConversationContextProvider.Target
+    ) async -> String? {
+        guard CGPreflightScreenCaptureAccess(), let focused = target.geometry,
+              await target.isCurrent() else { return nil }
 
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(
                 false, onScreenWindowsOnly: true
             )
-            guard
-                let window = content.windows
-                    .filter({
-                        $0.owningApplication?.bundleIdentifier == frontmostBundleID
-                            && $0.frame.width > 200 && $0.frame.height > 200
-                    })
-                    .max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height })
-            else { return nil }
+            let windows = content.windows.filter { $0.owningApplication?.processID == focused.pid }
+            let candidates = windows.map {
+                ContextWindow(pid: focused.pid, frame: $0.frame, title: $0.title)
+            }
+            guard let index = focused.matchingIndex(in: candidates), windows[index].windowLayer == 0,
+                  await target.isCurrent() else { return nil }
+            let window = windows[index]
 
             let scale: CGFloat = 2
             let configuration = SCStreamConfiguration()
@@ -81,7 +97,9 @@ final class ScreenContextProvider {
                 configuration: configuration
             )
 
-            return try ocr(image)
+            guard await target.isCurrent(), let text = try ocr(image),
+                  await target.isCurrent() else { return nil }
+            return text
         } catch {
             DebugLog.log("screen context failed: \(error.localizedDescription)", at: .quiet)
             return nil

@@ -28,6 +28,7 @@ final class AutocompleteCoordinator: ObservableObject {
     @Published var screenContextEnabled: Bool {
         didSet {
             defaults.set(screenContextEnabled, forKey: Preferences.screenContextEnabledKey)
+            if !screenContextEnabled { invalidateField() }
             if screenContextEnabled && !screenContext.isPermitted {
                 requestScreenContextPermission()
             }
@@ -37,6 +38,7 @@ final class AutocompleteCoordinator: ObservableObject {
     @Published var conversationContextEnabled: Bool {
         didSet {
             Preferences.setConversationContextEnabled(conversationContextEnabled, to: defaults)
+            if !conversationContextEnabled { invalidateField() }
         }
     }
 
@@ -580,22 +582,26 @@ final class AutocompleteCoordinator: ObservableObject {
         let provider = Preferences.provider(from: defaults)
         let ollamaModel = Preferences.ollamaModel(from: defaults)
 
-        // The conversation extractor supersedes raw OCR when it yields a
-        // thread (it falls back to OCR internally), and its capture is cached
-        // per focused window so the AX walk is not repaid on every pause.
+        // The snapshot's field, never whichever window happens to be active
+        // after debounce, owns this request. Rex must never recapture scrollback.
         var surrounding: String?
         var conversation: String?
-        // Never reintroduce terminal output through an AX walk or OCR.
+        var contextTarget: ConversationContextProvider.Target?
         if screenContextEnabled, !isRex {
-            if conversationContextEnabled,
-               let captured = await ConversationContextProvider.cachedCapture() {
-                conversation = captured.text
-                DebugLog.log(
-                    "conversation context (\(captured.source.rawValue)): \(captured.text.count) chars"
-                )
-            } else if screenContext.isPermitted {
-                surrounding = await ScreenContextProvider.surroundingText()
-                DebugLog.log("screen context: \(surrounding?.count ?? 0) chars")
+            let useThread = conversationContextEnabled
+            let field = ConversationContextProvider.Field(element: element) { [weak self] in
+                guard let self, self.requestSequence == sequence, self.screenContextEnabled else {
+                    return false
+                }
+                return !useThread || self.conversationContextEnabled
+            }
+            if let target = await field.resolve() {
+                if useThread {
+                    conversation = await ConversationContextProvider.capture(in: target)?.text
+                } else if screenContext.isPermitted {
+                    surrounding = await ScreenContextProvider.surroundingText(in: target)
+                }
+                if conversation != nil || surrounding != nil { contextTarget = target }
             }
         }
         guard canOffer, sequence == requestSequence, !Task.isCancelled else { return }
@@ -613,8 +619,10 @@ final class AutocompleteCoordinator: ObservableObject {
                 styleProfile: styleProfile,
                 ollamaModel: ollamaModel,
                 sequence: sequence,
-                prefix: prefix
+                prefix: prefix,
+                contextTarget: contextTarget
             )
+            if let contextTarget, !(await contextTarget.isCurrent()) { return }
             guard
                 sequence == requestSequence,
                 !Task.isCancelled,
@@ -652,8 +660,10 @@ final class AutocompleteCoordinator: ObservableObject {
                     styleProfile: styleProfile,
                     ollamaModel: ollamaModel,
                     sequence: sequence,
-                    prefix: prefix
+                    prefix: prefix,
+                    contextTarget: contextTarget
                 )
+                if let contextTarget, !(await contextTarget.isCurrent()) { return }
                 guard canOffer, !Task.isCancelled, sequence == requestSequence,
                       lastSnapshotPrefix == currentPrefix else { return }
                 suggestion = normalizedSuggestion(raw: retry, context: context, scope: scope)
@@ -719,8 +729,10 @@ final class AutocompleteCoordinator: ObservableObject {
         styleProfile: String?,
         ollamaModel: String,
         sequence: Int,
-        prefix: String
+        prefix: String,
+        contextTarget: ConversationContextProvider.Target? = nil
     ) async throws -> String {
+        if let contextTarget, !(await contextTarget.isCurrent()) { throw CancellationError() }
         do {
             return try await RewriteRunner.complete(
                 provider: provider,
@@ -760,6 +772,7 @@ final class AutocompleteCoordinator: ObservableObject {
                 throw CancellationError()
             }
 
+            if let contextTarget, !(await contextTarget.isCurrent()) { throw CancellationError() }
             return try await RewriteRunner.complete(
                 provider: provider,
                 context: context,

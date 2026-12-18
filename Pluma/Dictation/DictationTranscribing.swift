@@ -22,6 +22,9 @@ protocol DictationTranscribing: AnyObject {
 
     func prepare() async
     func start(contextStrings: @Sendable () async -> [String]) async throws
+    // Close the input stream immediately, even while start() is awaiting
+    // context. True means there may be buffered audio for finish() to drain.
+    @discardableResult func stopCapture() -> Bool
     func finish() async throws -> String
     func cancel() async
 }
