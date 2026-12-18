@@ -50,9 +50,18 @@ jobs:
           xcodebuild -showsdks
 
       - name: Install XcodeGen
-        # bootstrap.sh pins the expected version and fails loudly on a mismatch,
-        # so a Homebrew bump surfaces here rather than as pbxproj diff noise.
-        run: brew install xcodegen
+        # Keep this release and its checksum in sync with scripts/bootstrap.sh.
+        shell: bash
+        env:
+          XCODEGEN_VERSION: "2.46.0"
+          XCODEGEN_SHA256: "4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806"
+        run: |
+          archive="$RUNNER_TEMP/xcodegen.zip"
+          curl -fsSL --retry 3 -o "$archive" \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
+          echo "$XCODEGEN_SHA256  $archive" | shasum -a 256 -c -
+          unzip -q "$archive" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
 
       - name: Generate project and assets
         run: ./scripts/bootstrap.sh
