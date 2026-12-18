@@ -35,7 +35,7 @@ final class DictationController: ObservableObject {
             } else {
                 hotkey.unregisterHotKey(.dictation)
                 hotkey.unregisterHotKey(.draftReply)
-                Task { await cancelSession() }
+                cancelSession()
             }
             updateActivity()
         }
@@ -59,6 +59,7 @@ final class DictationController: ObservableObject {
                 draftShortcutConflict = hotkey.register(draftShortcut, in: .draftReply)
             } else {
                 hotkey.unregisterHotKey(.draftReply)
+                if sessionMode == .draftReply { cancelSession() }
             }
         }
     }
@@ -147,6 +148,8 @@ final class DictationController: ObservableObject {
     private var sessionID = 0
     private var isSessionActive = false
     private var isStarting = false
+    private var startTask: Task<Void, Error>?
+    private var isCancelling = false
     private var stopRequested = false
     private var isFinishing = false
     private var escapeMonitors: [Any] = []
@@ -282,7 +285,7 @@ final class DictationController: ObservableObject {
 
     private func swapEngine() {
         let outgoing = engine
-        Task { await outgoing.cancel() }
+        if isSessionActive { cancelSession() } else { Task { await outgoing.cancel() } }
         engine = Self.makeEngine(for: provider)
         observeEngine()
         updateActivity()
@@ -339,7 +342,8 @@ final class DictationController: ObservableObject {
     }
 
     private func beginListening(mode: SessionMode = .dictation) async {
-        guard isEnabled, !isSessionActive else { return }
+        guard isEnabled, !isSessionActive, !isCancelling,
+              mode != .draftReply || draftReplyEnabled else { return }
 
         guard AccessibilityPermission.shared.isTrusted else {
             flash(systemImage: "hand.raised", message: "pluma needs Accessibility access")
@@ -408,17 +412,23 @@ final class DictationController: ObservableObject {
         DebugLog.log("dictation session started via \(provider.rawValue)", at: .quiet)
 
         let useScreenContext = Preferences.screenContextEnabled(from: defaults)
-        do {
+        let start = Task { [engine] in
+            try Task.checkCancellation()
             try await engine.start(contextStrings: {
                 guard useScreenContext else { return [] }
                 guard let text = await ScreenContextProvider.surroundingText() else { return [] }
                 return ScreenContextProvider.contextualStrings(from: text)
             })
+        }
+        startTask = start
+        do {
+            try await start.value
         } catch {
+            guard session == sessionID, isSessionActive else { return }
             DebugLog.log("dictation start failed: \(error.localizedDescription)", at: .quiet)
             isStarting = false
             let anchor = chipAnchor
-            await cancelSession()
+            cancelSession()
             flash(
                 systemImage: "exclamationmark.triangle",
                 message: error.localizedDescription,
@@ -429,6 +439,7 @@ final class DictationController: ObservableObject {
         }
 
         guard session == sessionID, isSessionActive else { return }
+        startTask = nil
         isStarting = false
 
         // The key may have been released while the mic and OCR were coming up.
@@ -449,7 +460,7 @@ final class DictationController: ObservableObject {
 
         if let pressedAt, ContinuousClock.Instant.now - pressedAt < Self.minimumHold {
             let anchor = chipAnchor
-            await cancelSession()
+            cancelSession()
             flash(systemImage: "mic", message: "Hold to talk", at: anchor)
             return
         }
@@ -486,7 +497,7 @@ final class DictationController: ObservableObject {
         } catch {
             guard session == sessionID, isFinishing else { return }
             let anchor = chipAnchor
-            await cancelSession()
+            cancelSession()
             flash(systemImage: "exclamationmark.triangle", message: error.localizedDescription,
                   tone: .failure, at: anchor)
             return
@@ -504,7 +515,7 @@ final class DictationController: ObservableObject {
             // read the anchor before that: this belongs at the caret the writer
             // was dictating into.
             let anchor = chipAnchor
-            await cancelSession()
+            cancelSession()
             flash(systemImage: "mic.slash", message: "Nothing was heard", at: anchor)
             return
         }
@@ -518,6 +529,7 @@ final class DictationController: ObservableObject {
         // Draft mode falls through to exactly today's dictation when no
         // conversation was readable or the draft model failed — the user's
         // words are never lost to a feature that could not run.
+        guard session == sessionID, isFinishing else { return }
         let cleanupStarted = ContinuousClock.Instant.now
         let output = await cleanedOutput(for: transcript)
         if cleanupEnabled {
@@ -579,7 +591,9 @@ final class DictationController: ObservableObject {
         let trimmedIntent = intent.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedIntent.isEmpty else { return nil }
 
-        guard let conversation = await conversationTask?.value else {
+        let session = sessionID
+        guard let conversation = await conversationTask?.value,
+              session == sessionID, isFinishing, draftReplyEnabled else {
             DebugLog.log("draft mode: no conversation context; inserting plain dictation", at: .quiet)
             return nil
         }
@@ -729,14 +743,24 @@ final class DictationController: ObservableObject {
         // The notice logs itself; a second line for the same instant would
         // clutter the boundary trail this session leaves behind.
         let anchor = chipAnchor
-        await cancelSession()
+        cancelSession()
         flash(systemImage: "xmark", message: "Dictation cancelled", at: anchor)
     }
 
-    private func cancelSession() async {
-        await engine.cancel()
+    private func cancelSession() {
+        guard isSessionActive else { return }
+        // Invalidate before yielding. A delayed startup or its error handler
+        // must never revive this session or cancel a subsequent recording.
+        sessionID += 1
+        startTask?.cancel()
+        startTask = nil
+        isCancelling = true
         resetSession()
         overlay.hide(from: .dictation)
+        Task { [engine] in
+            await engine.cancel()
+            isCancelling = false
+        }
     }
 
     private func resetSession() {
