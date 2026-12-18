@@ -34,6 +34,21 @@ final class RewriteRunnerTests: XCTestCase {
         XCTAssertEqual(try envelope.replacingBody(with: output), revised)
     }
 
+    func testRevisedHeadingsAreNotModelIntroductions() throws {
+        for (source, revised) in [
+            ("I have not aproved these payments:\n$500 and $900", "I have not approved these payments:\n$500 and $900"),
+            ("Here are the itms for review:\nA, B, and C", "Here are the items for review:\nA, B, and C"),
+            ("Oklaoma:\nTwo locations", "Oklahoma:\nTwo locations"),
+            ("Here is my draft:\nThe due date is Aprl 1.", "Here is my draft:\nThe due date is April 1.")
+        ] {
+            for response in [revised, "Here is the edited text:\n\(revised)"] {
+                let result = try RewriteRunner.validatedOutput(response, original: source)
+                let envelope = try XCTUnwrap(TextEnvelope(source))
+                XCTAssertEqual(try envelope.replacingBody(with: result), revised)
+            }
+        }
+    }
+
     func testRefusalIsNotAnEdit() {
         XCTAssertThrowsError(try RewriteRunner.validatedOutput("I'm sorry, but I can't assist with that request."))
     }

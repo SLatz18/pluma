@@ -29,14 +29,25 @@ enum RewriteOutputSanitizer {
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    // The openers a chat model reaches for. Matched only at the very start of a
-    // line that also reads like a preamble, never mid-text.
-    private static let preambleOpeners = [
-        "sure", "certainly", "of course", "here is", "here's", "here are",
-        "okay", "ok", "absolutely", "got it", "i've", "i have", "i rewrote",
-        "i edited", "the edited", "the rewritten", "revised text", "edited text",
-        "rewritten text", "no problem", "happy to"
-    ]
+    // Match a complete announcement about the edit. A sentence beginning
+    // "I have" or "Here are" can be the writer's own corrected heading.
+    private static func announcesEdit(_ line: String) -> Bool {
+        let normalized = line.lowercased().replacingOccurrences(of: "’", with: "'")
+        let announcement = #/
+            (?:(?:sure|certainly|of\ course|okay|ok|absolutely|got\ it|no\ problem|happy\ to\ help)[!,.\s]+)?
+            (?:(?:here\ is|here's|here\ are)\ )?
+            (?:
+                (?:i've|i\ have|i)\ (?:edited|rewritten|revised|corrected|rewrote)\ (?:the\ |your\ )?(?:text|message|draft)
+                |
+                (?:the\ |your\ )?
+                (?:
+                    (?:edited|rewritten|revised|corrected|updated|polished)\ (?:text|version|message|draft|paragraph|passage)
+                    | rewrite | edit | revision
+                )
+            ):
+            /#
+        return normalized.wholeMatch(of: announcement) != nil
+    }
 
     /// Drops a leading line that announces the edit. Requires the line to look
     /// like an announcement AND for real content to follow, so a writer's own
@@ -55,8 +66,7 @@ enum RewriteOutputSanitizer {
         if let original, original.prefix(while: { !$0.isNewline }).trimmingCharacters(in: .whitespaces) == first {
             return text
         }
-        let lowered = first.lowercased()
-        guard preambleOpeners.contains(where: { lowered.hasPrefix($0) }) else { return text }
+        guard announcesEdit(first) else { return text }
 
         let remainder = lines
             .dropFirst()
