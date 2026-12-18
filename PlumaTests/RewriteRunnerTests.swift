@@ -73,6 +73,45 @@ final class RewriteRunnerTests: XCTestCase {
         }
     }
 
+    func testCloudResponseRejectsIncompleteOrDeclinedWorkEvenWithPreviewText() {
+        let invalid = [
+            #"{"status":"incomplete","output_text":"unfinished"}"#,
+            #"{"status":"failed","output_text":"partial"}"#,
+            #"{"status":"in_progress","output_text":"partial"}"#,
+            #"{"output_text":"unconfirmed"}"#,
+            #"{"status":"completed","incomplete_details":{"reason":"limit"},"output_text":"short"}"#,
+            #"{"status":"completed","error":{"message":"failed"},"output_text":"bad"}"#,
+            #"{"status":"completed","output_text":"I cannot help with that request."}"#,
+            #"{"status":"completed","output_text":"partial","output":[{"type":"message","status":"incomplete"}]}"#,
+            #"{"status":"completed","output_text":"text","output":[{"type":"message","content":[{"type":"refusal"}]}]}"#,
+            #"{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"ok"},{"type":"output_text"}]}]}"#
+        ]
+        for json in invalid {
+            XCTAssertThrowsError(try OpenAIChatEngine.validatedResponse(Data(json.utf8), original: "Full speech."), json)
+        }
+    }
+
+    func testCloudCleanupKeepsUnchangedTranscriptAndRejectsMarkerAsDraft() throws {
+        let marker = Data(#"{"status":"completed","output_text":"<unchanged/>"}"#.utf8)
+        XCTAssertEqual(try OpenAIChatEngine.validatedResponse(marker, original: "Keep my words."), "Keep my words.")
+        XCTAssertThrowsError(try OpenAIChatEngine.validatedResponse(marker, original: nil))
+    }
+
+    func testCloudCompletedResponseKeepsValidatedText() throws {
+        let nested = Data("""
+        {"status":"completed","error":null,"incomplete_details":null,"output":[
+            {"type":"reasoning"},
+            {"type":"message","status":"completed","content":[
+                {"type":"output_text","text":"I have not approved these payments:"},
+                {"type":"output_text","text":"\\n$500 and $900"}]}
+        ]}
+        """.utf8)
+        XCTAssertEqual(try OpenAIChatEngine.validatedResponse(nested, original: "I have not aproved these payments:\n$500 and $900"),
+                       "I have not approved these payments:\n$500 and $900")
+        let flat = Data(#"{"status":"completed","output_text":"Thanks for the update."}"#.utf8)
+        XCTAssertEqual(try OpenAIChatEngine.validatedResponse(flat, original: nil), "Thanks for the update.")
+    }
+
     func testServiceTimeoutsLeaveHeadroomForAppKit() {
         XCTAssertLessThan(RewriteTimeouts.serviceRequest, RewriteTimeouts.service)
         XCTAssertLessThan(RewriteTimeouts.service, 30)

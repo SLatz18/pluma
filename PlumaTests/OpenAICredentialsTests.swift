@@ -16,6 +16,33 @@ final class OpenAICredentialsTests: XCTestCase {
         #endif
     }
 
+    func testSuccessfulStatusNeedsAnActualModelList() {
+        for bad in ["<html>Log in</html>", "{}", #"{"data":[{}]}"#] {
+            guard case .unavailable = OpenAICredentialValidator.classify(statusCode: 200, data: Data(bad.utf8)) else {
+                return XCTFail("Accepted a response that was not a model list")
+            }
+        }
+        XCTAssertEqual(OpenAICredentialValidator.classify(
+            statusCode: 200, data: Data(#"{"data":[{"id":"fixture"}]}"#.utf8)
+        ), .valid)
+    }
+
+    func testClearingAnInferredCustomDestinationDoesNotEnableDefaultRequests() {
+        let suite = "Pluma.GatewayTests.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        Preferences.setCloudBaseURLString("https://example.invalid/v1", to: defaults)
+        let credentials = OpenAICredentials(
+            initialHasKey: false, defaults: defaults, hasStoredKey: { false },
+            keyProvider: { nil }, saveKey: { _ in }, clearKey: {}, validator: { _ in .valid }
+        )
+        XCTAssertTrue(credentials.useCustomEndpoint)
+        credentials.endpointBaseURLString = ""
+        XCTAssertFalse(credentials.isEndpointEntryValid)
+        XCTAssertThrowsError(try OpenAIEndpoint.url("responses", from: defaults))
+        XCTAssertThrowsError(try OpenAIEndpoint.websocketURL("realtime", from: defaults))
+    }
+
     func testSaveTrimsKeyPublishesReadyAndBumpsRevision() async {
         let store = CredentialMemoryStore()
         let credentials = makeCredentials(store: store, validation: .valid)

@@ -26,14 +26,24 @@ struct OpenAICredentialValidator: @unchecked Sendable {
         request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
 
         do {
-            let (_, response) = try await session.data(for: request)
+            let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse else {
                 return .unavailable("The endpoint returned an unexpected response.")
             }
-            return Self.classify(statusCode: http.statusCode)
+            return Self.classify(statusCode: http.statusCode, data: data)
         } catch {
             return Self.classify(error: error)
         }
+    }
+
+    static func classify(statusCode: Int, data: Data) -> OpenAICredentialValidation {
+        let status = classify(statusCode: statusCode)
+        guard status == .valid else { return status }
+        // A sign-in page or reverse proxy may return a 200 HTML page.
+        guard (try? OpenAITTSCatalogClient.decodeModelIDs(data)) != nil else {
+            return .unavailable("The endpoint did not return a model list.")
+        }
+        return .valid
     }
 
     static func classify(statusCode: Int) -> OpenAICredentialValidation {
@@ -129,6 +139,9 @@ final class OpenAICredentials: ObservableObject {
     @Published var endpointBaseURLString: String {
         didSet {
             guard endpointBaseURLString != oldValue else { return }
+            // Installations predating the switch inferred it from the URL.
+            // Clearing the field must not silently select the default service.
+            Preferences.setCloudUseCustomEndpoint(useCustomEndpoint, to: defaults)
             Preferences.setCloudBaseURLString(endpointBaseURLString, to: defaults)
             invalidateValidation()
             revision &+= 1

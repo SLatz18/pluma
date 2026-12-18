@@ -172,7 +172,8 @@ enum RewriteRunner {
         // document (issue #39).
         let cleaned = RewriteOutputSanitizer.sanitize(output, original: original)
         let content = RewriteOutputSanitizer.strippingWrappingQuotes(cleaned)
-        if let original, content == "<unchanged/>" {
+        if content == "<unchanged/>" {
+            guard let original else { throw RewriteEngineError.invalidResponse }
             return original
         }
         guard !cleaned.isEmpty else {

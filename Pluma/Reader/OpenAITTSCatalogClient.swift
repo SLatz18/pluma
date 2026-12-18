@@ -70,6 +70,10 @@ enum OpenAITTSCatalogClient {
             throw RewriteEngineError.modelUnavailable(detail)
         }
 
+        return try decodeModelIDs(data)
+    }
+
+    static func decodeModelIDs(_ data: Data) throws -> [String] {
         let decoded = try JSONDecoder().decode(ModelsEnvelope.self, from: data)
         return decoded.data.map(\.id)
     }
