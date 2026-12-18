@@ -240,7 +240,12 @@ struct MainWindowView: View {
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .toolbar {
             ToolbarItem(placement: .principal) {
-                Text("pluma").font(.title3.weight(.semibold))
+                Image("PlumaWordmark")
+                    .renderingMode(.template)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 76, height: 26)
+                    .accessibilityLabel("pluma")
             }
             .sharedBackgroundVisibility(.hidden)
             ToolbarItem(placement: .primaryAction) {

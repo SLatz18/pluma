@@ -101,7 +101,7 @@ struct PlumaApp: App {
         } label: {
             // The label is the one view that is always alive, so it owns the
             // hand-off from `applicationShouldHandleReopen`.
-            Label("pluma", systemImage: "character.cursor.ibeam")
+            Label("pluma", image: "PlumaMark")
                 .modifier(OpenMainWindowOnRequest())
         }
         .menuBarExtraStyle(.menu)

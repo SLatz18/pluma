@@ -23,6 +23,16 @@ let outputs: [(String, Int)] = [
     ("icon_512x512@2x.png", 1024)
 ]
 
+// Use the same vector as the menu bar, including the two equal inner gaps.
+// Raise the intrinsic resolution before AppKit decodes the SVG.
+let markURL = outputURL.deletingLastPathComponent().appending(path: "PlumaMark.imageset/PlumaMark.svg")
+let vector = try String(contentsOf: markURL, encoding: .utf8)
+    .replacingOccurrences(of: "width=\"18\" height=\"18\"", with: "width=\"1024\" height=\"1024\"")
+    .replacingOccurrences(of: "#000000", with: "#FFFFFF")
+guard let mark = NSImage(data: Data(vector.utf8)), mark.size == NSSize(width: 1024, height: 1024) else {
+    fatalError("Cannot render the Pluma mark from \(markURL.path)")
+}
+
 func icon(size: Int) -> Data {
     let dimension = CGFloat(size)
     guard
@@ -64,39 +74,14 @@ func icon(size: Int) -> Data {
         yRadius: dimension * 0.22
     )
 
-    let gradient = NSGradient(colors: [
-        NSColor(red: 0.12, green: 0.47, blue: 0.98, alpha: 1),
-        NSColor(red: 0.39, green: 0.30, blue: 0.95, alpha: 1)
-    ])!
-    gradient.draw(in: tilePath, angle: -42)
+    NSColor(srgbRed: 0.11, green: 0.11, blue: 0.11, alpha: 1).setFill()
+    tilePath.fill()
 
-    // Same glyph as the menu bar icon (character.cursor.ibeam) so the Dock
-    // tile and menu bar read as one mark.
-    guard
-        let baseSymbol = NSImage(
-            systemSymbolName: "character.cursor.ibeam",
-            accessibilityDescription: nil
-        ),
-        let symbol = baseSymbol.withSymbolConfiguration(
-            .init(pointSize: dimension * 0.52, weight: .bold)
-        )
-    else {
-        fatalError("Unable to load character.cursor.ibeam symbol")
-    }
-    symbol.isTemplate = true
-
-    let symbolSize = symbol.size
-    let whiteSymbol = NSImage(size: symbolSize, flipped: false) { rect in
-        NSColor.white.setFill()
-        rect.fill()
-        symbol.draw(in: rect, from: .zero, operation: .destinationIn, fraction: 1)
-        return true
-    }
-    whiteSymbol.draw(
-        at: NSPoint(
-            x: (dimension - symbolSize.width) / 2,
-            y: (dimension - symbolSize.height) / 2
-        ),
+    // Leave a little more room for the counter at Finder's smallest sizes.
+    let side = tile.width * (size <= 32 ? 0.89 : 0.81)
+    let origin = (dimension - side) / 2
+    mark.draw(
+        in: NSRect(x: origin, y: origin, width: side, height: side),
         from: .zero,
         operation: .sourceOver,
         fraction: 1
