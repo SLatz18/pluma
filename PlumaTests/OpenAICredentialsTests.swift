@@ -9,6 +9,11 @@ final class OpenAICredentialsTests: XCTestCase {
         let credentials = OpenAICredentials.forCurrentProcess()
         XCTAssertFalse(credentials.hasKey)
         XCTAssertEqual(credentials.state, .missing)
+        #if DEBUG
+        // The live Reader catalog uses the direct provider, bypassing the UI fixture.
+        XCTAssertFalse(OpenAIKey.isPresent)
+        XCTAssertNil(OpenAIKey.current)
+        #endif
     }
 
     func testSaveTrimsKeyPublishesReadyAndBumpsRevision() async {

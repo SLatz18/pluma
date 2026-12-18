@@ -15,10 +15,16 @@ enum KeychainStore {
     // this the rename silently loses an already-entered API key.
     private static let legacyService = "com.scottlatz.Rewrite"
 
+    // The test host shares the login keychain. Keep tests using injected keys,
+    // even if a background catalog refresh asks for the real one.
+
     // Answers "is something stored" from the item's attributes without reading
     // its data. Reading the secret is a separate authorization, and asking a
     // yes/no question shouldn't require it.
     static func hasValue(for account: String) -> Bool {
+        #if DEBUG
+        if PlumaApp.isRunningTests { return false }
+        #endif
         migrateLegacyItemIfNeeded(account: account)
         var query = baseQuery(account: account)
         query[kSecReturnAttributes as String] = true
@@ -27,6 +33,9 @@ enum KeychainStore {
     }
 
     static func string(for account: String) -> String? {
+        #if DEBUG
+        if PlumaApp.isRunningTests { return nil }
+        #endif
         migrateLegacyItemIfNeeded(account: account)
         var query = baseQuery(account: account)
         query[kSecReturnData as String] = true
@@ -43,6 +52,11 @@ enum KeychainStore {
     }
 
     static func save(_ value: String, for account: String) throws {
+        #if DEBUG
+        if PlumaApp.isRunningTests {
+            throw KeychainStoreError.system(operation: "test write", status: errSecNotAvailable)
+        }
+        #endif
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             try remove(account: account)
@@ -69,6 +83,11 @@ enum KeychainStore {
     // Clears the legacy item too, otherwise the next read migrates the old value
     // back and the key the user just removed reappears.
     static func remove(account: String) throws {
+        #if DEBUG
+        if PlumaApp.isRunningTests {
+            throw KeychainStoreError.system(operation: "test delete", status: errSecNotAvailable)
+        }
+        #endif
         let currentStatus = SecItemDelete(baseQuery(account: account) as CFDictionary)
         try requireSuccessOrMissing(currentStatus, operation: "remove")
         let legacyStatus = SecItemDelete(

@@ -19,7 +19,7 @@ struct PlumaApp: App {
     /// (the user's Caps Lock key stops working until the other instance's 3 s
     /// poll re-applies it), and `startMonitoring()` installs a second competing
     /// event tap. Neither belongs in a test host, so both are skipped there.
-    static var isRunningTests: Bool {
+    nonisolated static var isRunningTests: Bool {
         ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
     }
 
