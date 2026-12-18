@@ -187,11 +187,12 @@ enum CapsLockHIDRemap {
     private static func hasKey(
         _ key: [UInt8], in bytes: UnsafeBufferPointer<UInt8>, at start: Int
     ) -> Bool {
-        guard start + key.count <= bytes.count else { return false }
-        for offset in 0..<key.count where bytes[start + offset] != key[offset] {
+        // The two mapping keys share a long prefix. Compare the bounded bytes
+        // in one call instead of looping over that prefix for every field.
+        guard start >= 0, start <= bytes.count - key.count, let base = bytes.baseAddress else {
             return false
         }
-        return true
+        return memcmp(base + start, key, key.count) == 0
     }
 
     /// Reads the value after a key: skips `=`, `:`, quotes and whitespace, then

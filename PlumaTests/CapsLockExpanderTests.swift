@@ -431,6 +431,16 @@ final class CapsLockExpanderTests: XCTestCase {
         XCTAssertTrue(CapsLockHIDRemap.entries(fromDump: dump).isEmpty)
     }
 
+    func testKeyMatchingRequiresTheFullKeyAndHandlesTruncatedInput() {
+        let valid = block(src: 1, dst: 2)
+        let nearMatch = valid.replacingOccurrences(of: "MappingSrc", with: "MappingSrX")
+        let dump = valid + nearMatch + "UserKeyMappin"
+        let table = CapsLockHIDRemap.table(fromDump: dump)
+        XCTAssertEqual(table.entries, [.init(HIDKeyboardModifierMappingSrc: 1, HIDKeyboardModifierMappingDst: 2)])
+        XCTAssertEqual(table.rawCount, 1)
+        XCTAssertFalse(table.isBloated)
+    }
+
     /// The table this Mac actually reached: ~145 devices × ~1,740 duplicated
     /// entries (31 MB). The old parser took ~2 s and 1–3 GB per call on it, on
     /// the main thread, several times per poll. It must now be a single linear
