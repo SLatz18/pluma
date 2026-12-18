@@ -377,7 +377,19 @@ final class ReaderController: ObservableObject {
     }
 
     private func readCurrentSource() async {
-        let source = await textProvider.currentSource()
+        // Reserve the operation before the first suspension. Escape, a second
+        // press, a provider change or disabling Reader invalidates this lookup.
+        pipelineGeneration &+= 1
+        let generation = pipelineGeneration
+        activity = .processing
+        installEscapeMonitors()
+        let source = await textProvider.currentSource {
+            self.pipelineGeneration == generation && self.isEnabled && !Task.isCancelled
+        }
+        guard generation == pipelineGeneration else { return }
+        finishReading()
+        guard isEnabled, !Task.isCancelled else { return }
+
         switch source {
         case .secureField:
             DebugLog.log("reader blocked: secure field", at: .quiet)

@@ -153,11 +153,7 @@ final class ReaderControllerTests: XCTestCase {
         let copier = StubReaderSelectionCopier(result: "selected in Google Docs")
         let provider = LiveReaderTextProvider(
             focusReader: StubReaderFocusReader(
-                snapshot: ReaderFocusSnapshot(
-                    isAccessibilityTrusted: true,
-                    isSecureField: false,
-                    selectedText: nil
-                )
+                snapshot: .focused(selectedText: nil, stillFocused: { true })
             ),
             selectionCopier: copier
         )
@@ -172,11 +168,7 @@ final class ReaderControllerTests: XCTestCase {
         let copier = StubReaderSelectionCopier(result: "stale clipboard text")
         let provider = LiveReaderTextProvider(
             focusReader: StubReaderFocusReader(
-                snapshot: ReaderFocusSnapshot(
-                    isAccessibilityTrusted: false,
-                    isSecureField: false,
-                    selectedText: nil
-                )
+                snapshot: .accessibilityDenied
             ),
             selectionCopier: copier
         )
@@ -191,11 +183,7 @@ final class ReaderControllerTests: XCTestCase {
         let copier = StubReaderSelectionCopier(result: "must not be read")
         let provider = LiveReaderTextProvider(
             focusReader: StubReaderFocusReader(
-                snapshot: ReaderFocusSnapshot(
-                    isAccessibilityTrusted: true,
-                    isSecureField: true,
-                    selectedText: nil
-                )
+                snapshot: .secureField
             ),
             selectionCopier: copier
         )
@@ -210,11 +198,7 @@ final class ReaderControllerTests: XCTestCase {
         let copier = StubReaderSelectionCopier(result: "copied fallback")
         let provider = LiveReaderTextProvider(
             focusReader: StubReaderFocusReader(
-                snapshot: ReaderFocusSnapshot(
-                    isAccessibilityTrusted: true,
-                    isSecureField: false,
-                    selectedText: "native selection"
-                )
+                snapshot: .focused(selectedText: "native selection", stillFocused: { true })
             ),
             selectionCopier: copier
         )
@@ -222,6 +206,52 @@ final class ReaderControllerTests: XCTestCase {
         let source = await provider.currentSource()
         XCTAssertEqual(source, .selection("native selection"))
         XCTAssertEqual(copier.copyCount, 0)
+    }
+
+    @MainActor
+    func testUnknownFocusCannotCopyOrUseClipboard() async {
+        let copier = StubReaderSelectionCopier(result: nil)
+        copier.fallback = .clipboard("unrelated")
+        let provider = LiveReaderTextProvider(
+            focusReader: StubReaderFocusReader(snapshot: .unknown),
+            selectionCopier: copier
+        )
+        let source = await provider.currentSource()
+        XCTAssertEqual(source, .empty)
+        XCTAssertEqual(copier.copyCount, 0)
+    }
+
+    @MainActor
+    func testChangedFocusDiscardsLateCopyAndClipboardFallback() async {
+        for selection in ["unrelated selection", nil] {
+            var focused = true
+            let copier = StubReaderSelectionCopier(result: selection)
+            copier.fallback = .clipboard("unrelated clipboard")
+            copier.onCopy = { focused = false }
+            let provider = LiveReaderTextProvider(
+                focusReader: StubReaderFocusReader(
+                    snapshot: .focused(selectedText: nil, stillFocused: { focused })
+                ),
+                selectionCopier: copier
+            )
+            let source = await provider.currentSource()
+            XCTAssertEqual(source, .empty)
+            XCTAssertEqual(copier.copyCount, 1)
+        }
+    }
+
+    @MainActor
+    func testStableFocusPreservesIntentionalClipboardFallback() async {
+        let copier = StubReaderSelectionCopier(result: nil)
+        copier.fallback = .clipboard("copied on purpose")
+        let provider = LiveReaderTextProvider(
+            focusReader: StubReaderFocusReader(
+                snapshot: .focused(selectedText: nil, stillFocused: { true })
+            ),
+            selectionCopier: copier
+        )
+        let source = await provider.currentSource()
+        XCTAssertEqual(source, .clipboard("copied on purpose"))
     }
 
     // MARK: - Conflicts
@@ -274,6 +304,43 @@ final class ReaderControllerTests: XCTestCase {
     }
 
     // MARK: - Controller
+
+    @MainActor
+    func testCancelledAcquisitionCannotSpeakSummarizeOrDisturbNewPlayback() async {
+        enum Action: CaseIterable { case disable, stop, toggle, changeMode, replace }
+        for action in Action.allCases {
+            let speech = FakeSpeechEngine()
+            let provider = SuspendedReaderSource()
+            let summarizer = FakeReaderSummarizer(result: .success("late summary"))
+            let controller = ReaderController(
+                defaults: defaults, speech: speech, textProvider: provider, summarizer: summarizer
+            )
+            controller.isEnabled = true
+            controller.deliveryMode = .summarizeWhenHelpful
+            let pending = Task { await controller.handlePress() }
+            while provider.continuation == nil { await Task.yield() }
+            XCTAssertEqual(controller.activity, .processing)
+
+            switch action {
+            case .disable: controller.isEnabled = false
+            case .stop: controller.stopSpeaking()
+            case .toggle: await controller.handlePress()
+            case .changeMode: controller.deliveryMode = .verbatim
+            case .replace:
+                controller.isEnabled = false
+                controller.isEnabled = true
+                controller.deliveryMode = .verbatim
+                await controller.speakPlaygroundText("new playback")
+            }
+
+            provider.continuation?.resume(returning: .selection("late selection"))
+            await pending.value
+            XCTAssertTrue(summarizer.inputs.isEmpty)
+            XCTAssertEqual(speech.spoken.map(\.text), action == .replace ? ["new playback"] : [])
+            XCTAssertEqual(controller.activity, action == .replace ? .reading : action == .disable ? .off : .idle)
+            controller.isEnabled = false
+        }
+    }
 
     @MainActor
     func testEmptySourceDoesNotSpeak() async {
@@ -734,7 +801,16 @@ private final class StubTextProvider: ReaderTextProviding {
         self.source = source
     }
 
-    func currentSource() async -> ReaderTextSource { source }
+    func currentSource(isCurrent: @MainActor () -> Bool) async -> ReaderTextSource { source }
+}
+
+@MainActor
+private final class SuspendedReaderSource: ReaderTextProviding {
+    var continuation: CheckedContinuation<ReaderTextSource, Never>?
+
+    func currentSource(isCurrent: @MainActor () -> Bool) async -> ReaderTextSource {
+        await withCheckedContinuation { continuation = $0 }
+    }
 }
 
 @MainActor
@@ -753,9 +829,13 @@ private final class StubReaderSelectionCopier: ReaderSelectionCopying {
         self.result = result
     }
 
-    func copySelectedText() async -> String? {
+    var onCopy: (() -> Void)?
+    var fallback: ReaderTextSource = .empty
+
+    func copySelectedText(isCurrent: @MainActor () -> Bool) async -> ReaderTextSource {
         copyCount += 1
-        return result
+        onCopy?()
+        return result.map(ReaderTextSource.selection) ?? fallback
     }
 }
 

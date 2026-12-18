@@ -5,13 +5,12 @@ import Foundation
 
 @MainActor
 protocol ReaderTextProviding {
-    func currentSource() async -> ReaderTextSource
+    func currentSource(isCurrent: @MainActor () -> Bool) async -> ReaderTextSource
 }
 
-struct ReaderFocusSnapshot: Equatable, Sendable {
-    let isAccessibilityTrusted: Bool
-    let isSecureField: Bool
-    let selectedText: String?
+enum ReaderFocusSnapshot {
+    case accessibilityDenied, secureField, unknown
+    case focused(selectedText: String?, stillFocused: @MainActor () -> Bool)
 }
 
 @MainActor
@@ -21,30 +20,53 @@ protocol ReaderFocusReading {
 
 @MainActor
 protocol ReaderSelectionCopying {
-    func copySelectedText() async -> String?
+    func copySelectedText(isCurrent: @MainActor () -> Bool) async -> ReaderTextSource
 }
 
 struct SystemReaderFocusReader: ReaderFocusReading {
     func currentSnapshot() -> ReaderFocusSnapshot {
-        guard AccessibilityPermission.shared.isTrusted else {
-            return ReaderFocusSnapshot(
-                isAccessibilityTrusted: false,
-                isSecureField: false,
-                selectedText: nil
-            )
+        guard AccessibilityPermission.shared.isTrusted else { return .accessibilityDenied }
+        guard let target = Target.current() else { return .unknown }
+        guard let secure = target.isSecure else { return .unknown }
+        guard !secure else { return .secureField }
+        return .focused(selectedText: AXFocus.selectedText(of: target.element)) {
+            guard AccessibilityPermission.shared.isTrusted, let now = Target.current() else {
+                return false
+            }
+            return now.pid == target.pid && CFEqual(now.window, target.window)
+                && CFEqual(now.element, target.element) && now.isSecure == false
         }
-        guard let element = AXFocus.focusedElement() else {
-            return ReaderFocusSnapshot(
-                isAccessibilityTrusted: true,
-                isSecureField: false,
-                selectedText: nil
-            )
+    }
+
+    @MainActor
+    private struct Target {
+        let pid: pid_t
+        let window: AXUIElement
+        let element: AXUIElement
+
+        static func current() -> Self? {
+            var pid: pid_t = 0
+            var window: CFTypeRef?
+            guard let element = AXFocus.focusedElement(),
+                  AXUIElementGetPid(element, &pid) == .success,
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                  AXUIElementCopyAttributeValue(
+                      AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute as CFString, &window
+                  ) == .success, let window, CFGetTypeID(window) == AXUIElementGetTypeID()
+            else { return nil }
+            return Self(pid: pid, window: window as! AXUIElement, element: element)
         }
-        return ReaderFocusSnapshot(
-            isAccessibilityTrusted: true,
-            isSecureField: AXFocus.isSecureTextField(element),
-            selectedText: AXFocus.selectedText(of: element)
-        )
+
+        // No subrole is normal for many controls. A failed AX query is not
+        // evidence of a safe field, so abort before requesting selected text.
+        var isSecure: Bool? {
+            var value: CFTypeRef?
+            switch AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &value) {
+            case .success: return (value as? String).map { $0 == "AXSecureTextField" }
+            case .attributeUnsupported, .noValue: return false
+            default: return nil
+            }
+        }
     }
 }
 
@@ -61,40 +83,39 @@ struct SystemReaderSelectionCopier: ReaderSelectionCopying {
     private static let modifierReleaseTimeout: Duration = .seconds(2)
     private static let modifierPollInterval: Duration = .milliseconds(10)
 
-    func copySelectedText() async -> String? {
-        // Reader is normally launched with Caps-L, which expands to the Hyper
-        // modifiers. Posting Command-C before that chord is released can turn
-        // the synthetic copy into another app's Hyper-C global shortcut. Wait
-        // for the initiating chord to clear so the event remains Command-C.
-        // With the in-app Caps expander no real modifier flags are ever set,
-        // so the wait must also ask the expander whether Caps is still held.
-        guard await waitForShortcutModifiersToRelease() else {
-            DebugLog.log("reader copy: chord still held after timeout; giving up", at: .quiet)
-            return nil
-        }
-
+    func copySelectedText(isCurrent: @MainActor () -> Bool) async -> ReaderTextSource {
         let pasteboard = NSPasteboard.general
-        guard pasteboard.accessBehavior != .alwaysDeny else { return nil }
-        let previousSnapshot = PasteboardSnapshot(pasteboard)
-        let previousChangeCount = pasteboard.changeCount
+        let before = pasteboard.changeCount
+        // Do not turn the initiating Hyper chord into Hyper-C. Recheck the
+        // original target after the wait and after snapshotting promised data.
+        guard await waitForShortcutModifiersToRelease(isCurrent: isCurrent),
+              isCurrent(), pasteboard.accessBehavior != .alwaysDeny,
+              pasteboard.changeCount == before else { return .empty }
+        let previous = PasteboardSnapshot(pasteboard)
+        guard previous.isComplete, isCurrent(), pasteboard.changeCount == before,
+              postCopyShortcut() else { return .empty }
 
-        guard postCopyShortcut() else { return nil }
         try? await Task.sleep(for: .milliseconds(200))
-        guard pasteboard.changeCount != previousChangeCount else {
-            DebugLog.log("reader copy: ⌘C produced no pasteboard change", at: .quiet)
-            return nil
+        let mayRead = isCurrent() && pasteboard.accessBehavior != .alwaysDeny
+        let after = pasteboard.changeCount
+        if after == before {
+            guard mayRead else { return .empty }
+            // Only an unchanged pasteboard after a completed Copy attempt
+            // permits the intentional clipboard fallback.
+            let clipboard = pasteboard.string(forType: .string)
+            guard isCurrent(), pasteboard.changeCount == before else { return .empty }
+            return .resolve(isSecureField: false, selectedText: nil, clipboardText: clipboard)
         }
 
-        let copiedChangeCount = pasteboard.changeCount
-        let copiedText = pasteboard.accessBehavior == .alwaysDeny
-            ? nil
-            : pasteboard.string(forType: .string)
-
-        // Do not clobber a newer copy the user made while Reader was capturing.
-        if pasteboard.changeCount == copiedChangeCount {
-            previousSnapshot.restore(to: pasteboard)
-        }
-        return copiedText
+        // As in RexSelection, require a single fresh write. If ownership
+        // changed again during capture, leave the user's newer copy alone.
+        guard after == before + 1 else { return .empty }
+        // Even if Reader stopped after posting Copy, put the old contents
+        // back without reading the cancelled selection.
+        let text = mayRead ? pasteboard.string(forType: .string) : nil
+        guard pasteboard.changeCount == after, previous.restore(to: pasteboard),
+              mayRead, isCurrent() else { return .empty }
+        return .resolve(isSecureField: false, selectedText: text, clipboardText: nil)
     }
 
     static func hasHeldShortcutModifiers(_ flags: CGEventFlags) -> Bool {
@@ -102,14 +123,14 @@ struct SystemReaderSelectionCopier: ReaderSelectionCopying {
     }
 
     @MainActor
-    private func waitForShortcutModifiersToRelease() async -> Bool {
+    private func waitForShortcutModifiersToRelease(isCurrent: @MainActor () -> Bool) async -> Bool {
         let clock = ContinuousClock()
         let started = clock.now
         let deadline = started.advanced(by: Self.modifierReleaseTimeout)
 
         while Self.hasHeldShortcutModifiers(CGEventSource.flagsState(.hidSystemState))
             || CapsLockExpander.shared.isCapsChordHeld {
-            guard clock.now < deadline else { return false }
+            guard clock.now < deadline, isCurrent() else { return false }
             try? await Task.sleep(for: Self.modifierPollInterval)
         }
         let waited = started.duration(to: clock.now)
@@ -160,35 +181,22 @@ struct LiveReaderTextProvider: ReaderTextProviding {
         self.selectionCopier = selectionCopier
     }
 
-    func currentSource() async -> ReaderTextSource {
-        let focus = focusReader.currentSnapshot()
-        if focus.isSecureField { return .secureField }
-        if let selected = focus.selectedText, selected.containsNonWhitespace {
-            return .selection(selected)
+    func currentSource(isCurrent: @MainActor () -> Bool = { true }) async -> ReaderTextSource {
+        guard isCurrent() else { return .empty }
+        switch focusReader.currentSnapshot() {
+        case .accessibilityDenied: return .accessibilityDenied
+        case .secureField: return .secureField
+        case .unknown: return .empty
+        case .focused(let selected, let stillFocused):
+            guard isCurrent(), stillFocused() else { return .empty }
+            if let selected, !selected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return .selection(selected)
+            }
+            let source = await selectionCopier.copySelectedText {
+                isCurrent() && stillFocused()
+            }
+            guard isCurrent(), stillFocused() else { return .empty }
+            return source
         }
-
-        guard focus.isAccessibilityTrusted else {
-            return .accessibilityDenied
-        }
-
-        if
-            let copiedSelection = await selectionCopier.copySelectedText(),
-            copiedSelection.containsNonWhitespace
-        {
-            return .selection(copiedSelection)
-        }
-
-        let clipboard = try? await PasteboardAccess.readString()
-        return .resolve(
-            isSecureField: false,
-            selectedText: nil,
-            clipboardText: clipboard
-        )
-    }
-}
-
-private extension String {
-    var containsNonWhitespace: Bool {
-        !trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 }
