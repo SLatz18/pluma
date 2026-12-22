@@ -232,21 +232,48 @@ final class CapsLockExpander: ObservableObject {
 
     private let tapState = CapsTapState()
     private let defaults: UserDefaults
+    private let remap: CapsLockHIDRemap
+    private let guardian: CapsLockGuardian
+    private let startTapStub: (@MainActor () throws -> Void)?
+    private let isHyperkeyRunning: @MainActor () -> Bool
+    private let turnOffCapsLock: @MainActor () -> Void
     private var pollTask: Task<Void, Never>?
     private var remapApplied = false
-    /// Last known answer to "is our Caps→F18 mapping live?". The probe spawns
-    /// `hidutil` and parses its table, so the 3 s poll refreshes it on a
-    /// background task and the main actor only reads the cached answer. It can
-    /// lag one tick; every apply/clear on this actor updates it directly.
+    /// Last known answer to "is our Caps→F18 mapping on any keyboard?". The 3 s
+    /// poll refreshes it on a background task, so a slow HID service never
+    /// stalls the main actor. It can lag one tick; every apply/clear on this
+    /// actor updates it directly.
     @Published private(set) var remapPresentCache = false
+    /// Same, for "is it on every keyboard that will take it?".
+    private var remapCompleteCache = false
+    private var refusedKeyboards: [String] = []
     private var remapProbeInFlight = false
+    private(set) var presenceProbe: Task<Void, Never>?
     private var activityToken: NSObjectProtocol?
     private var workspaceObservers: [NSObjectProtocol] = []
     private var distributedObservers: [NSObjectProtocol] = []
     private var tapThread: Thread?
 
-    init(defaults: UserDefaults = .standard) {
+    /// The closures exist so tests can run the lifecycle without a real event
+    /// tap, another app's process list or the real Caps Lock state.
+    init(
+        defaults: UserDefaults = .standard,
+        remap: CapsLockHIDRemap = .shared,
+        guardian: CapsLockGuardian = .shared,
+        startTap: (@MainActor () throws -> Void)? = nil,
+        isHyperkeyRunning: @escaping @MainActor () -> Bool = {
+            CapsLockExpander.hyperAppBundleIDs.contains {
+                !NSRunningApplication.runningApplications(withBundleIdentifier: $0).isEmpty
+            }
+        },
+        turnOffCapsLock: @escaping @MainActor () -> Void = { CapsLockState.turnOff() }
+    ) {
         self.defaults = defaults
+        self.remap = remap
+        self.guardian = guardian
+        startTapStub = startTap
+        self.isHyperkeyRunning = isHyperkeyRunning
+        self.turnOffCapsLock = turnOffCapsLock
         tapThreshold = Preferences.capsTapThreshold(from: defaults)
     }
 
@@ -284,7 +311,10 @@ final class CapsLockExpander: ObservableObject {
     /// Manual recovery: clear our Caps→F18 mapping and turn Caps Lock off.
     func restoreCapsLock() {
         Preferences.setCapsShortcutsEnabled(false, to: defaults)
-        stopTapAndClearRemap()
+        remap.resetRefusals()
+        stopTapOnly()
+        clearRemapIfNeeded(force: true)
+        endActivityAssertion()
         status = .off
         lastError = nil
         NotificationCenter.default.post(name: .capsShortcutsSettingsDidChange, object: self)
@@ -293,9 +323,7 @@ final class CapsLockExpander: ObservableObject {
     func reevaluate() {
         defer { refreshRemapPresence() }
         let enabled = Preferences.capsShortcutsEnabled(from: defaults)
-        let hyperRunning = Self.hyperAppBundleIDs.contains {
-            !NSRunningApplication.runningApplications(withBundleIdentifier: $0).isEmpty
-        }
+        let hyperRunning = isHyperkeyRunning()
 
         tapState.lock.lock()
         tapState.capsFlags = Self.cgFlags(
@@ -311,14 +339,7 @@ final class CapsLockExpander: ObservableObject {
         tapState.abandonStrandedHold()
 
         guard enabled else {
-            // If a prior crash left our mapping while the feature is off, remove
-            // only our entry — never wipe the user's other remaps.
-            if remapPresentCache {
-                try? CapsLockHIDRemap.clearOurMapping()
-                remapPresentCache = false
-                CapsLockState.turnOff()
-                remapApplied = false
-            }
+            // Also removes an entry a prior crash left while the feature is off.
             stopTapAndClearRemap()
             status = .off
             lastError = nil
@@ -343,7 +364,9 @@ final class CapsLockExpander: ObservableObject {
             try ensureRemap()
             beginActivityAssertion()
             status = .active
-            lastError = nil
+            lastError = refusedKeyboards.isEmpty
+                ? nil
+                : CapsLockHIDRemapError.refused(refusedKeyboards).errorDescription
         } catch {
             stopTapAndClearRemap()
             let wasBlocked = status == .needsPermission
@@ -357,6 +380,7 @@ final class CapsLockExpander: ObservableObject {
 
     /// Call after Settings toggles so hotkey controllers can re-register.
     func applySettingsChange() {
+        retryRefusedKeyboards()
         Preferences.syncCapsChordShortcuts(to: defaults)
         reevaluate()
         NotificationCenter.default.post(name: .capsShortcutsSettingsDidChange, object: self)
@@ -398,51 +422,71 @@ final class CapsLockExpander: ObservableObject {
 
     // MARK: - Remap
 
-    /// Re-reads the HID table off the main actor and caches the answer.
+    private func retryRefusedKeyboards() {
+        remap.resetRefusals()
+        // The cached "every keyboard has it" skipped the refusing ones.
+        remapCompleteCache = false
+    }
+
+    /// Re-reads the keyboards off the main actor and caches the answer.
     private func refreshRemapPresence() {
         guard !remapProbeInFlight else { return }
         remapProbeInFlight = true
-        Task.detached(priority: .utility) { [weak self] in
-            let present = CapsLockHIDRemap.isOurMappingPresent()
+        let remap = remap
+        presenceProbe = Task.detached(priority: .utility) { [weak self] in
+            let presence = try? remap.presence()
             await MainActor.run {
-                self?.remapPresentCache = present
-                self?.remapProbeInFlight = false
+                guard let self else { return }
+                self.remapProbeInFlight = false
+                guard let presence else { return }
+                self.remapPresentCache = presence.any
+                self.remapCompleteCache = presence.every
+                self.refusedKeyboards = presence.refused
             }
         }
     }
 
     private func ensureRemap() throws {
-        if remapApplied, remapPresentCache, CapsLockGuardian.isArmed { return }
-        let restoreJSON = try CapsLockHIDRemap.apply()
-        remapPresentCache = true
-        // Arm before we can possibly crash with the remap live.
-        CapsLockGuardian.arm(restoreJSON: restoreJSON)
+        if remapApplied, remapCompleteCache, guardian.isArmed { return }
+        // Armed before the first write, so dying in between is still covered.
+        let before = try remap.presence()
+        if before.any || before.needsWrite { guardian.arm() }
+        let report = try remap.apply()
+        remapPresentCache = report.holding > 0
+        remapCompleteCache = true
         remapApplied = true
-        DebugLog.log("caps expander: HID Caps→F18 applied")
+        if report.wrote > 0 {
+            DebugLog.log("caps expander: HID Caps→F18 applied to \(report.wrote) keyboard(s)")
+        }
     }
 
-    private func clearRemapIfNeeded() {
-        // Retire the guardian first so its snapshot cannot race our own restore.
-        CapsLockGuardian.disarm()
-        // Don't trust remapApplied alone — it can lie after a crash recovery or
-        // a failed ensureRemap that still wrote — so also consult the polled
-        // probe (this runs every tick while the feature is off, and must not
-        // spawn hidutil on the main actor each time).
-        guard remapApplied || remapPresentCache else { return }
-        remapPresentCache = false
+    private func clearRemapIfNeeded(force: Bool = false) {
+        // This runs every tick while the feature is off or paused, so only go
+        // to the keyboards when there may be something to remove. An armed
+        // guardian means an earlier clear did not finish.
+        guard force || remapApplied || remapPresentCache || guardian.isArmed else { return }
+        let wasApplied = remapApplied
+        remapApplied = false
+        remapCompleteCache = false
+        var removed = false
         do {
-            try CapsLockHIDRemap.clearOurMapping()
-            DebugLog.log("caps expander: HID Caps mapping cleared")
+            let report = try remap.clear()
+            removed = report.removed
+            remapPresentCache = !report.remaining.isEmpty
+            // Kept armed on failure, so quitting gets one more attempt.
+            if report.remaining.isEmpty { guardian.disarm() }
+            if removed { DebugLog.log("caps expander: HID Caps mapping cleared") }
         } catch {
             DebugLog.log("caps expander: failed to clear HID mapping: \(error.localizedDescription)")
         }
-        remapApplied = false
-        CapsLockState.turnOff()
+        if force || wasApplied || removed { turnOffCapsLock() }
     }
 
     // MARK: - Tap (dedicated thread)
 
     private func startTap() throws {
+        if let startTapStub { return try startTapStub() }
+
         tapState.lock.lock()
         let existing = tapState.tap
         let existingValid = existing.map { CFMachPortIsValid($0) } ?? false
@@ -565,21 +609,27 @@ final class CapsLockExpander: ObservableObject {
 
     // MARK: - Lifecycle re-arm (wake / lock)
 
+    /// Wake and unlock: try refusing keyboards again and re-apply.
+    func handleWake() {
+        tapState.forceReleaseHold()
+        retryRefusedKeyboards()
+        reevaluate()
+    }
+
+    func handleScreenLock() {
+        tapState.forceReleaseHold()
+        stopTapAndClearRemap()
+    }
+
     private func installLifecycleObservers() {
         guard workspaceObservers.isEmpty else { return }
         let workspace = NSWorkspace.shared.notificationCenter
         let wake: @Sendable (Notification) -> Void = { [weak self] _ in
-            Task { @MainActor in
-                self?.tapState.forceReleaseHold()
-                self?.reevaluate()
-            }
+            Task { @MainActor in self?.handleWake() }
         }
         // On lock: clear remap so Caps works at the login/lock UI; re-apply on unlock.
         let onLock: @Sendable (Notification) -> Void = { [weak self] _ in
-            Task { @MainActor in
-                self?.tapState.forceReleaseHold()
-                self?.stopTapAndClearRemap()
-            }
+            Task { @MainActor in self?.handleScreenLock() }
         }
         workspaceObservers = [
             workspace.addObserver(
