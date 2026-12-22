@@ -438,6 +438,7 @@ final class CapsLockRemapTests: XCTestCase {
 final class CapsLockLifecycleTests: XCTestCase {
     private final class Switches {
         var hyperkeyRunning = false
+        var screenLocked = false
         var tapFails = false
         var capsTurnedOff = 0
     }
@@ -464,6 +465,7 @@ final class CapsLockLifecycleTests: XCTestCase {
             guardian: guardian,
             startTap: { if switches.tapFails { throw CapsLockExpanderError.tapCreateFailed } },
             isHyperkeyRunning: { switches.hyperkeyRunning },
+            isScreenLocked: { switches.screenLocked },
             turnOffCapsLock: { switches.capsTurnedOff += 1 }
         )
     }
@@ -522,6 +524,24 @@ final class CapsLockLifecycleTests: XCTestCase {
         await tick()
         expander.handleScreenLock()
         assertRestored()
+        expander.handleWake()
+        await expander.presenceProbe?.value
+        assertApplied()
+    }
+
+    /// The poll and a display wake both run while the screen is still locked.
+    /// Neither may take Caps Lock away from the password field.
+    func testNothingReappliesTheEntryWhileTheScreenIsLocked() async {
+        install()
+        await tick()
+        switches.screenLocked = true
+        expander.handleScreenLock()
+        await tick()
+        expander.handleWake()
+        await tick()
+        assertRestored()
+        XCTAssertEqual(switches.capsTurnedOff, 1, "Caps Lock is left alone while typing a password")
+        switches.screenLocked = false
         expander.handleWake()
         await expander.presenceProbe?.value
         assertApplied()

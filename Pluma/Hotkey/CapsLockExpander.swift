@@ -236,6 +236,7 @@ final class CapsLockExpander: ObservableObject {
     private let guardian: CapsLockGuardian
     private let startTapStub: (@MainActor () throws -> Void)?
     private let isHyperkeyRunning: @MainActor () -> Bool
+    private let isScreenLocked: @MainActor () -> Bool
     private let turnOffCapsLock: @MainActor () -> Void
     private var pollTask: Task<Void, Never>?
     private var remapApplied = false
@@ -255,7 +256,7 @@ final class CapsLockExpander: ObservableObject {
     private var tapThread: Thread?
 
     /// The closures exist so tests can run the lifecycle without a real event
-    /// tap, another app's process list or the real Caps Lock state.
+    /// tap, another app's process list, the real screen lock or Caps Lock state.
     init(
         defaults: UserDefaults = .standard,
         remap: CapsLockHIDRemap = .shared,
@@ -266,6 +267,10 @@ final class CapsLockExpander: ObservableObject {
                 !NSRunningApplication.runningApplications(withBundleIdentifier: $0).isEmpty
             }
         },
+        isScreenLocked: @escaping @MainActor () -> Bool = {
+            let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+            return session?["CGSSessionScreenIsLocked"] as? Bool ?? false
+        },
         turnOffCapsLock: @escaping @MainActor () -> Void = { CapsLockState.turnOff() }
     ) {
         self.defaults = defaults
@@ -273,6 +278,7 @@ final class CapsLockExpander: ObservableObject {
         self.guardian = guardian
         startTapStub = startTap
         self.isHyperkeyRunning = isHyperkeyRunning
+        self.isScreenLocked = isScreenLocked
         self.turnOffCapsLock = turnOffCapsLock
         tapThreshold = Preferences.capsTapThreshold(from: defaults)
     }
@@ -343,6 +349,14 @@ final class CapsLockExpander: ObservableObject {
             stopTapAndClearRemap()
             status = .off
             lastError = nil
+            return
+        }
+
+        // The poll and a display wake keep running behind the lock screen. Ask
+        // the system instead of remembering the lock, so a missed unlock
+        // notification costs one poll, not the feature.
+        if isScreenLocked() {
+            stopTapAndClearRemap()
             return
         }
 
