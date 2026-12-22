@@ -260,6 +260,9 @@ enum CapsLockHIDRemap {
         _ = try runHidutil(arguments: propertyArguments + ["--set", setJSON])
     }
 
+    /// Test seam: stands in for the `hidutil` process.
+    nonisolated(unsafe) static var hidutilOverride: (([String]) throws -> String)?
+
     /// Runs `hidutil` and returns its stdout.
     ///
     /// Both pipes are drained *before* waiting for exit. `hidutil` prints the
@@ -269,6 +272,11 @@ enum CapsLockHIDRemap {
     /// `PlumaApp.init()`, which left the app launched but with no window or menu
     /// bar item, forever.
     private static func runHidutil(arguments: [String]) throws -> String {
+        if let hidutilOverride { return try hidutilOverride(arguments) }
+        // A test run must never write the real key map.
+        if PlumaApp.isRunningTests, arguments.contains("--set") {
+            throw CapsLockHIDRemapError.hidutilFailed("write blocked under test")
+        }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/hidutil")
         process.arguments = arguments
