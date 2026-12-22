@@ -1,6 +1,15 @@
 import SwiftUI
 
+/// Commands such as the guardian's cleanup run without starting the app.
 @main
+enum PlumaMain {
+    @MainActor
+    static func main() {
+        if let status = CapsLockCommandLine.run(CommandLine.arguments) { exit(status) }
+        PlumaApp.main()
+    }
+}
+
 struct PlumaApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var model: RewriteViewModel
@@ -34,9 +43,7 @@ struct PlumaApp: App {
         // else: drop only our entry (never the user's other remaps) and clear a
         // Caps Lock the crash may have stranded on. The expander re-applies
         // moments later if the feature is still enabled.
-        // The same read also collapses a mapping table an earlier build bloated
-        // with duplicates (see `CapsLockHIDRemap.table(fromDump:)`).
-        if !Self.isRunningTests, CapsLockHIDRemap.recoverAtLaunch() {
+        if !Self.isRunningTests, CapsLockHIDRemap.shared.recoverAtLaunch() {
             CapsLockState.turnOff()
         }
 

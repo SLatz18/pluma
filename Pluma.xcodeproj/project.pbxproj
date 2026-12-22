@@ -72,6 +72,7 @@
 		57B26B8240898FB9F8476C4E /* SyntheticEventMarker.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2CEC9FE99301C4DFDC18291 /* SyntheticEventMarker.swift */; };
 		598B8FDC1B317613E4707C75 /* DebugLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8D9B57E93190B904281F60E /* DebugLog.swift */; };
 		5A1E6F2CA1EB78B840A4D3B2 /* AppRelauncher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49B6E8A24D3FEF0E3A6A8A84 /* AppRelauncher.swift */; };
+		5AF8DACC1214A45940474C16 /* CapsLockRemapTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18AEA36FC48B7B19D612477E /* CapsLockRemapTests.swift */; };
 		5C8CFD6890D6233B6D27C2FB /* MemoryStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 19E448CA67FEDDB8A3AEFBD7 /* MemoryStoreTests.swift */; };
 		5CD37B181CD38C5625322D46 /* TextEnvelope.swift in Sources */ = {isa = PBXBuildFile; fileRef = C665AB90507A3053E945A917 /* TextEnvelope.swift */; };
 		5D2D985DC9B8E15CCD95F223 /* CheatCodeRecognizerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8EBE2A7C63BCB415CF9433A /* CheatCodeRecognizerTests.swift */; };
@@ -214,6 +215,7 @@
 		15351C7034CB27322AED34B7 /* AccessibilityPrompt.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = AccessibilityPrompt.h; sourceTree = "<group>"; };
 		1754B3CF542A3CCCCD7CEC00 /* OpenAIKey.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenAIKey.swift; sourceTree = "<group>"; };
 		18881EDD5BCEA32E8CB8A4B0 /* RewriteEngineError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RewriteEngineError.swift; sourceTree = "<group>"; };
+		18AEA36FC48B7B19D612477E /* CapsLockRemapTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CapsLockRemapTests.swift; sourceTree = "<group>"; };
 		1932029AA824A23D526B48E5 /* OllamaEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OllamaEngine.swift; sourceTree = "<group>"; };
 		19E448CA67FEDDB8A3AEFBD7 /* MemoryStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryStoreTests.swift; sourceTree = "<group>"; };
 		1AEB2677ED3381ECF5831027 /* LogViewerModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogViewerModel.swift; sourceTree = "<group>"; };
@@ -471,6 +473,7 @@
 				33517DE6D4706C2241EEFCE4 /* AutocompleteCoordinatorTests.swift */,
 				352C65D4803313CB9A5E1C11 /* AXTextInsertionTests.swift */,
 				D139E84477484A433EA5DB85 /* CapsLockExpanderTests.swift */,
+				18AEA36FC48B7B19D612477E /* CapsLockRemapTests.swift */,
 				F92FBCC3A833E5AB79844979 /* CaretResolverTests.swift */,
 				0CD7DCC6A9ABF231324F66E6 /* ChainReorderTests.swift */,
 				C8EBE2A7C63BCB415CF9433A /* CheatCodeRecognizerTests.swift */,
@@ -827,6 +830,7 @@
 				5E952F609615139D90870A08 /* AudioCaptureSessionTests.swift in Sources */,
 				BB5B3FC85791F64D0F396086 /* AutocompleteCoordinatorTests.swift in Sources */,
 				0F738588C9022A9A51C8EA06 /* CapsLockExpanderTests.swift in Sources */,
+				5AF8DACC1214A45940474C16 /* CapsLockRemapTests.swift in Sources */,
 				CFA394DE522D9A0A343E4232 /* CaretResolverTests.swift in Sources */,
 				A6D12A5820A53D811ADDE3C4 /* ChainReorderTests.swift in Sources */,
 				5D2D985DC9B8E15CCD95F223 /* CheatCodeRecognizerTests.swift in Sources */,

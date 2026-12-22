@@ -78,6 +78,11 @@ xcodebuild -project Pluma.xcodeproj -scheme Pluma -configuration Debug \
   Caps→F18 + HID CGEventTap + wake/lock re-arm). Settings: Use Caps Lock for
   shortcuts; Caps chord with/without Shift. Auto-pauses when Hyperkey/Superkey
   runs. Product language is Caps, never “hyper.”
+- `Hotkey/CapsLockHIDRemap.swift` — reads and writes each keyboard's own key
+  map and touches only Pluma's Caps→F18 entry. `Pluma --caps-dry-run` prints
+  what apply and clear would write, without writing. `CapsLockGuardian` execs
+  `Pluma --clear-caps-remap` if the app dies. Tests use a fake
+  `CapsKeyboardStore`; the real one refuses writes under XCTest.
 - `Reader/` — on-device `AVSpeechSynthesizer`; selection then clipboard;
   never reads `AXSecureTextField`.
 - `Services/Preferences.swift` — all UserDefaults keys + one-time migrations.

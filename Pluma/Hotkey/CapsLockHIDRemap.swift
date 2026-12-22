@@ -1,323 +1,438 @@
 import Foundation
+import IOKit.hidsystem
+
+/// A keyboard's `UserKeyMapping`, carried exactly as read: order and
+/// duplicates matter, because one source key can have two targets.
+typealias CapsKeyTable = [[String: UInt64]]
+
+/// One keyboard HID service.
+struct CapsKeyboard: Codable, Equatable, Sendable {
+    var id: UInt64
+    var name: String
+    /// nil when a map exists that cannot be understood. It is never written.
+    var table: CapsKeyTable?
+}
+
+/// The one seam between Pluma and the HID system.
+protocol CapsKeyboardStore: Sendable {
+    func keyboards() -> [CapsKeyboard]
+    /// - Returns: false when the system rejects the write.
+    func setTable(_ table: CapsKeyTable, on id: UInt64) -> Bool
+}
+
+/// The real keyboards, through the public `IOHIDServiceClient` API. Unlike
+/// `hidutil --matching`, it can address one keyboard at a time.
+struct SystemKeyboardStore: CapsKeyboardStore {
+    private static var mappingKey: CFString { "UserKeyMapping" as CFString }
+
+    static func isKeyboard(usagePage: Int?, usage: Int?) -> Bool {
+        usagePage == 1 && usage == 6
+    }
+
+    /// No property is an empty map. Anything that is not a list of numbers is
+    /// nil, so it is left alone instead of being rewritten from a partial read.
+    static func decode(_ property: Any?) -> CapsKeyTable? {
+        guard let property else { return [] }
+        guard let entries = property as? [[String: Any]] else { return nil }
+        var table: CapsKeyTable = []
+        for entry in entries {
+            var decoded: [String: UInt64] = [:]
+            for (key, value) in entry {
+                guard let number = value as? NSNumber else { return nil }
+                decoded[key] = number.uint64Value
+            }
+            table.append(decoded)
+        }
+        return table
+    }
+
+    func keyboards() -> [CapsKeyboard] {
+        withKeyboardServices { services in
+            services.map { service in
+                CapsKeyboard(
+                    id: Self.registryID(service),
+                    name: IOHIDServiceClientCopyProperty(service, "Product" as CFString) as? String
+                        ?? "Keyboard",
+                    table: Self.decode(IOHIDServiceClientCopyProperty(service, Self.mappingKey))
+                )
+            }
+        }
+    }
+
+    func setTable(_ table: CapsKeyTable, on id: UInt64) -> Bool {
+        // A test run must never write the real key map.
+        guard !PlumaApp.isRunningTests else { return false }
+        return withKeyboardServices { services in
+            guard let service = services.first(where: { Self.registryID($0) == id }) else {
+                return false
+            }
+            return IOHIDServiceClientSetProperty(service, Self.mappingKey, table as CFArray)
+        }
+    }
+
+    private static func registryID(_ service: IOHIDServiceClient) -> UInt64 {
+        (IOHIDServiceClientGetRegistryID(service) as? NSNumber)?.uint64Value ?? 0
+    }
+
+    private func withKeyboardServices<T>(_ body: ([IOHIDServiceClient]) -> T) -> T {
+        let client = IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault)
+        let all = IOHIDEventSystemClientCopyServices(client) as? [IOHIDServiceClient] ?? []
+        let keyboards = all.filter {
+            Self.isKeyboard(
+                usagePage: IOHIDServiceClientCopyProperty($0, "PrimaryUsagePage" as CFString) as? Int,
+                usage: IOHIDServiceClientCopyProperty($0, "PrimaryUsage" as CFString) as? Int
+            )
+        }
+        // The services are only valid while their client is.
+        return withExtendedLifetime(client) { body(keyboards) }
+    }
+}
+
+#if DEBUG
+/// Keyboards held in a JSON file, so the guardian can be exercised with real
+/// processes and no real keyboard.
+struct FileKeyboardStore: CapsKeyboardStore {
+    let url: URL
+
+    func keyboards() -> [CapsKeyboard] {
+        guard let data = try? Data(contentsOf: url) else { return [] }
+        return (try? JSONDecoder().decode([CapsKeyboard].self, from: data)) ?? []
+    }
+
+    func setTable(_ table: CapsKeyTable, on id: UInt64) -> Bool {
+        var all = keyboards()
+        guard let index = all.firstIndex(where: { $0.id == id }) else { return false }
+        all[index].table = table
+        guard let data = try? JSONEncoder().encode(all) else { return false }
+        return (try? data.write(to: url, options: .atomic)) != nil
+    }
+}
+#endif
 
 /// Aliases Caps Lock → F18 at the HID driver so the OS stops treating Caps as
 /// a toggle. Invisible to the user: they still press the Caps Lock key; F18
 /// never appears in Settings or shortcut labels.
 ///
-/// Uses `hidutil` (Apple TN2450). Mapping is session-scoped and clears on
-/// reboot. We only add/remove *our* Caps→F18 entry — never wipe the user's
-/// other remaps (Caps→Esc, etc.).
-enum CapsLockHIDRemap {
-    // Limit both the read and the write to keyboard services. Other HID
-    // services can carry different media-key mappings on the same Mac.
-    static let keyboardMatch = #"{"PrimaryUsagePage":1,"PrimaryUsage":6}"#
-    static let propertyArguments = ["property", "--matching", keyboardMatch]
+/// The mapping is session-scoped and clears on reboot. Each keyboard has its
+/// own table, and Pluma only adds or removes *its* entry in it. Every other
+/// entry stays as it was on that keyboard, and a keyboard that needs no change
+/// gets no write.
+final class CapsLockHIDRemap: @unchecked Sendable {
+    static let shared = CapsLockHIDRemap(store: SystemKeyboardStore())
 
     /// Caps Lock HID usage (keyboard page).
     static let capsLockUsage: UInt64 = 0x7000_00039
     /// F18 — no physical key on Apple keyboards.
     static let f18Usage: UInt64 = 0x7000_0006D
+    static let sourceKey = "HIDKeyboardModifierMappingSrc"
+    static let destinationKey = "HIDKeyboardModifierMappingDst"
+    static let ownEntry = [sourceKey: capsLockUsage, destinationKey: f18Usage]
 
-    /// Adds pluma's Caps→F18 entry.
-    ///
-    /// The list written back is always the *distinct* set of mappings (see
-    /// `Table`), so a write also repairs a table that earlier runs bloated.
-    /// - Returns: JSON for the mapping list *without* pluma's entry — the exact
-    ///   state to restore on teardown or crash (see `CapsLockGuardian`).
+    /// Consecutive failed writes before a keyboard is left alone, so a keyboard
+    /// that refuses cannot cause a write on every poll.
+    static let refusalLimit = 3
+
+    struct Presence: Equatable, Sendable {
+        /// Some keyboard has our entry.
+        var any: Bool
+        /// Every keyboard that can take our entry has it.
+        var every: Bool
+        /// `apply` would write at least one keyboard.
+        var needsWrite: Bool
+        /// Keyboards that have hit the refusal limit.
+        var refused: [String]
+    }
+
+    struct ApplyReport: Equatable, Sendable {
+        var wrote: Int
+        var holding: Int
+        var refused: [String]
+    }
+
+    struct ClearReport: Equatable, Sendable {
+        /// Our entry was on some keyboard before this call.
+        var hadOurs: Bool
+        var removed: Bool
+        /// Keyboards that still have it.
+        var remaining: [String]
+    }
+
+    private enum Operation: Hashable {
+        case apply, clear
+
+        func table(from current: CapsKeyTable) -> CapsKeyTable {
+            switch self {
+            case .apply: CapsLockHIDRemap.adding(current)
+            case .clear: CapsLockHIDRemap.removing(current)
+            }
+        }
+    }
+
+    private struct FailureKey: Hashable {
+        var id: UInt64
+        var operation: Operation
+    }
+
+    private final class Call<Value>: @unchecked Sendable {
+        var value: Value?
+        var abandoned = false
+    }
+
+    private let store: CapsKeyboardStore
+    private let timeout: TimeInterval
+    private let queue = DispatchQueue(label: "com.scottlatz.Pluma.keyMap", qos: .userInitiated)
+    private let lock = NSLock()
+    /// Guarded by `lock`, as are `Call`'s fields and `stalled`.
+    private var failures: [FailureKey: Int] = [:]
+    private var stalled = 0
+
+    init(store: CapsKeyboardStore, timeout: TimeInterval = 2) {
+        self.store = store
+        self.timeout = timeout
+    }
+
+    // MARK: - One keyboard's table
+
+    static func isOurs(_ entry: [String: UInt64]) -> Bool {
+        entry[sourceKey] == capsLockUsage && entry[destinationKey] == f18Usage
+    }
+
+    private static func hasOurs(_ keyboard: CapsKeyboard) -> Bool {
+        keyboard.table?.contains(where: isOurs) ?? false
+    }
+
+    /// Our entry appended if absent; extra copies of it dropped. An existing
+    /// Caps mapping to something else is not ours and stays.
+    static func adding(_ table: CapsKeyTable) -> CapsKeyTable {
+        var found = false
+        var result = table.filter { entry in
+            guard isOurs(entry) else { return true }
+            defer { found = true }
+            return !found
+        }
+        if !found { result.append(ownEntry) }
+        return result
+    }
+
+    static func removing(_ table: CapsKeyTable) -> CapsKeyTable {
+        table.filter { !isOurs($0) }
+    }
+
+    // MARK: - All keyboards
+
+    /// Adds our entry to every keyboard that lacks it.
+    /// - Throws: when no keyboard ends up holding it because they refused.
     @discardableResult
-    static func apply() throws -> String {
-        var entries = try currentTable().entries
-        entries.removeAll { isOurMapping($0) }
-        let restoreJSON = try encodeEntries(entries)
-        entries.append(ourMapping)
-        try setEntries(entries)
-        return restoreJSON
+    func apply() throws -> ApplyReport {
+        let report = try bounded { expired in
+            let (_, after, wrote) = self.write(.apply, expired: expired)
+            return ApplyReport(
+                wrote: wrote,
+                holding: after.filter(Self.hasOurs).count,
+                refused: after.filter { !Self.hasOurs($0) }.map(\.name)
+            )
+        }
+        if report.holding == 0, !report.refused.isEmpty {
+            throw CapsLockHIDRemapError.refused(report.refused)
+        }
+        return report
     }
 
-    /// Removes only pluma's Caps→F18 mapping. Leaves every other entry alone,
-    /// and also collapses duplicates if the table has been bloated.
-    static func clearOurMapping() throws {
-        let table = try currentTable()
-        var entries = table.entries
-        let hadOurs = entries.contains(where: isOurMapping)
-        entries.removeAll { isOurMapping($0) }
-        guard hadOurs || table.isBloated else { return }
-        try setEntries(entries)
-    }
-
-    /// Launch-time recovery. A clean exit always removes our mapping, so finding
-    /// it means the last run died; a bloated table means an earlier build
-    /// multiplied it. Both are fixed with one read and at most one write.
-    /// - Returns: whether our mapping was left behind (the caller then turns a
-    ///   stranded Caps Lock off).
+    /// Removes our entry from every keyboard that has it.
     @discardableResult
-    static func recoverAtLaunch() -> Bool {
-        guard let table = try? currentTable() else { return false }
-        var entries = table.entries
-        let hadOurs = entries.contains(where: isOurMapping)
-        entries.removeAll { isOurMapping($0) }
-        guard hadOurs || table.isBloated else { return false }
-        try? setEntries(entries)
-        return hadOurs
+    func clear() throws -> ClearReport {
+        try bounded { expired in
+            let (before, after, wrote) = self.write(.clear, expired: expired)
+            return ClearReport(
+                hadOurs: before.contains(where: Self.hasOurs),
+                removed: wrote > 0,
+                remaining: after.filter(Self.hasOurs).map(\.name)
+            )
+        }
     }
 
-    static func isOurMappingPresent() -> Bool {
-        (try? currentTable().entries.contains(where: isOurMapping)) ?? false
+    /// Launch-time recovery. A clean exit removes our entry, so finding it
+    /// means the last run died.
+    /// - Returns: whether it was left behind (the caller then turns a stranded
+    ///   Caps Lock off).
+    @discardableResult
+    func recoverAtLaunch() -> Bool {
+        (try? clear())?.hadOurs ?? false
     }
 
-    // MARK: - Private
-
-    struct Entry: Codable, Hashable {
-        var HIDKeyboardModifierMappingSrc: UInt64
-        var HIDKeyboardModifierMappingDst: UInt64
+    func presence() throws -> Presence {
+        try bounded { _ in
+            let keyboards = self.store.keyboards()
+            let open = keyboards.filter { !self.isCapped($0.id, .apply) }
+            return Presence(
+                any: keyboards.contains(where: Self.hasOurs),
+                every: open.allSatisfy { $0.table == nil || Self.hasOurs($0) },
+                needsWrite: open.contains { keyboard in
+                    keyboard.table.map { Self.adding($0) != $0 } ?? false
+                },
+                refused: keyboards.filter { keyboard in
+                    Self.hasOurs(keyboard)
+                        ? self.isCapped(keyboard.id, .clear)
+                        : self.isCapped(keyboard.id, .apply)
+                }.map(\.name)
+            )
+        }
     }
 
-    private static let ourMapping = Entry(
-        HIDKeyboardModifierMappingSrc: capsLockUsage,
-        HIDKeyboardModifierMappingDst: f18Usage
-    )
-
-    private static func isOurMapping(_ entry: Entry) -> Bool {
-        entry.HIDKeyboardModifierMappingSrc == capsLockUsage
-            && entry.HIDKeyboardModifierMappingDst == f18Usage
+    /// Forgets past refusals, so the next call tries those keyboards again.
+    func resetRefusals() {
+        lock.lock()
+        failures = [:]
+        lock.unlock()
     }
 
-    /// The mapping table as `hidutil` reports it, reduced to distinct entries.
-    struct Table: Equatable {
-        /// Distinct entries in first-seen order.
-        var entries: [Entry]
-        /// Entries as printed, duplicates included.
-        var rawCount: Int
-        /// Some single device's table lists the same mapping more than once:
-        /// something wrote duplicates. The same list repeated across devices is
-        /// the normal layout and is *not* bloat.
-        var isBloated: Bool
-    }
-
-    private static func currentTable() throws -> Table {
-        let output = try runHidutil(arguments: propertyArguments + ["--get", "UserKeyMapping"])
-        return table(fromDump: output)
-    }
-
-    /// Parses `hidutil property --get UserKeyMapping` output.
-    ///
-    /// Internal for testing. Three facts about the real output drive the design:
-    ///
-    /// - It is **one table per HID service** (153 on a Mac with many devices),
-    ///   not one table. Each service normally holds the same list, so a plain
-    ///   concatenation is the list × the device count. Writing that back to
-    ///   every device (which `--set` does) multiplied the table by ~145 on the
-    ///   first write: 220 KB became 31 MB. (The next write would exceed the
-    ///   1 MB `ARG_MAX` for `hidutil --set` and fail, which is all that stops
-    ///   it compounding.) The old parser then needed 1–3 GB and ~2 s per call
-    ///   on that 31 MB table, run on the main thread several times per poll.
-    /// - It **does not guarantee key order** — real output lists `Dst` before
-    ///   `Src`. Reading the pair positionally once made every poll believe the
-    ///   mapping was absent and re-apply it.
-    /// - It is OpenStep-style on current macOS and JSON on others, with a
-    ///   `RegistryID  Key  Value` header that defeats a real plist parse.
-    ///
-    /// So this is a single linear byte scan, tolerant of all three forms, that
-    /// pairs a `Src` and `Dst` only inside one brace-delimited block and keeps
-    /// each distinct pair once. Cost and memory are bounded by the input size
-    /// and the number of *distinct* mappings, however bloated the table is.
-    static func table(fromDump text: String) -> Table {
-        var text = text
-        return text.withUTF8 { scan($0) }
-    }
-
-    static func entries(fromDump text: String) -> [Entry] {
-        table(fromDump: text).entries
-    }
-
-    private static let srcKey = Array("HIDKeyboardModifierMappingSrc".utf8)
-    private static let dstKey = Array("HIDKeyboardModifierMappingDst".utf8)
-    private static let tableKey = Array("UserKeyMapping".utf8)
-
-    private static func scan(_ bytes: UnsafeBufferPointer<UInt8>) -> Table {
-        let count = bytes.count
-        let keyLength = srcKey.count
-        var seen = Set<Entry>()
-        var seenInThisTable = Set<Entry>()
-        var ordered: [Entry] = []
-        var rawCount = 0
-        var isBloated = false
-        var src: UInt64?
-        var dst: UInt64?
-        var i = 0
-        while i < count {
-            let byte = bytes[i]
-            if byte == UInt8(ascii: "}") {
-                // A block ended: a Src without its Dst must never pair with the
-                // next block's Dst.
-                src = nil
-                dst = nil
-            } else if byte == UInt8(ascii: "U"), hasKey(tableKey, in: bytes, at: i) {
-                // A new device's table starts (`<registry id>  UserKeyMapping  (`).
-                seenInThisTable.removeAll(keepingCapacity: true)
-                i += tableKey.count
-                continue
-            } else if byte == UInt8(ascii: "H"), i + keyLength <= count {
-                let isSrc = hasKey(srcKey, in: bytes, at: i)
-                if isSrc || hasKey(dstKey, in: bytes, at: i) {
-                    let (value, next) = number(in: bytes, from: i + keyLength)
-                    i = next
-                    if let value {
-                        if isSrc { src = value } else { dst = value }
-                    }
-                    if let s = src, let d = dst {
-                        let entry = Entry(
-                            HIDKeyboardModifierMappingSrc: s,
-                            HIDKeyboardModifierMappingDst: d
-                        )
-                        rawCount += 1
-                        if seen.insert(entry).inserted { ordered.append(entry) }
-                        if !seenInThisTable.insert(entry).inserted { isBloated = true }
-                        src = nil
-                        dst = nil
-                    }
+    /// The writes `apply` and `clear` would make right now. Writes nothing.
+    func dryRun() throws -> String {
+        try bounded { _ in
+            func text(_ table: CapsKeyTable) -> String {
+                "[" + table.map {
+                    String(
+                        format: "0x%llX->0x%llX",
+                        $0[Self.sourceKey] ?? 0, $0[Self.destinationKey] ?? 0
+                    )
+                }.joined(separator: ", ") + "]"
+            }
+            let keyboards = self.store.keyboards()
+            var lines = ["\(keyboards.count) keyboard(s). Nothing is written."]
+            for keyboard in keyboards {
+                lines.append(String(format: "0x%llX  ", keyboard.id) + keyboard.name)
+                guard let table = keyboard.table else {
+                    lines.append("  map cannot be read: never written")
                     continue
                 }
+                lines.append("  now:   " + text(table))
+                for (label, operation) in [("apply", Operation.apply), ("clear", .clear)] {
+                    let wanted = operation.table(from: table)
+                    lines.append("  \(label): " + (wanted == table ? "no write" : "write " + text(wanted)))
+                }
             }
-            i += 1
-        }
-        return Table(entries: ordered, rawCount: rawCount, isBloated: isBloated)
-    }
-
-    private static func hasKey(
-        _ key: [UInt8], in bytes: UnsafeBufferPointer<UInt8>, at start: Int
-    ) -> Bool {
-        // The two mapping keys share a long prefix. Compare the bounded bytes
-        // in one call instead of looping over that prefix for every field.
-        guard start >= 0, start <= bytes.count - key.count, let base = bytes.baseAddress else {
-            return false
-        }
-        return memcmp(base + start, key, key.count) == 0
-    }
-
-    /// Reads the value after a key: skips `=`, `:`, quotes and whitespace, then
-    /// a decimal or `0x` hex number. hidutil accepts and echoes both.
-    private static func number(
-        in bytes: UnsafeBufferPointer<UInt8>, from start: Int
-    ) -> (UInt64?, Int) {
-        let count = bytes.count
-        var i = start
-        while i < count, isSeparator(bytes[i]) { i += 1 }
-        guard i < count else { return (nil, i) }
-        var radix: UInt64 = 10
-        if bytes[i] == UInt8(ascii: "0"), i + 1 < count,
-           bytes[i + 1] == UInt8(ascii: "x") || bytes[i + 1] == UInt8(ascii: "X") {
-            radix = 16
-            i += 2
-        }
-        var value: UInt64 = 0
-        var digits = 0
-        while i < count, let digit = digitValue(bytes[i], radix: radix) {
-            let (scaled, overflow1) = value.multipliedReportingOverflow(by: radix)
-            let (sum, overflow2) = scaled.addingReportingOverflow(UInt64(digit))
-            if overflow1 || overflow2 { return (nil, i) }
-            value = sum
-            digits += 1
-            i += 1
-        }
-        return (digits > 0 ? value : nil, i)
-    }
-
-    private static func isSeparator(_ byte: UInt8) -> Bool {
-        switch byte {
-        case UInt8(ascii: " "), UInt8(ascii: "\t"), UInt8(ascii: "\n"), UInt8(ascii: "\r"),
-             UInt8(ascii: "="), UInt8(ascii: ":"), UInt8(ascii: "\""):
-            true
-        default:
-            false
+            return lines.joined(separator: "\n")
         }
     }
 
-    private static func digitValue(_ byte: UInt8, radix: UInt64) -> UInt8? {
-        switch byte {
-        case UInt8(ascii: "0")...UInt8(ascii: "9"): byte - UInt8(ascii: "0")
-        case UInt8(ascii: "a")...UInt8(ascii: "f") where radix == 16: byte - UInt8(ascii: "a") + 10
-        case UInt8(ascii: "A")...UInt8(ascii: "F") where radix == 16: byte - UInt8(ascii: "A") + 10
-        default: nil
-        }
-    }
+    // MARK: - Writing
 
-    private static func encodeEntries(_ entries: [Entry]) throws -> String {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = []
-        let data = try encoder.encode(entries)
-        guard let json = String(data: data, encoding: .utf8) else {
-            throw CapsLockHIDRemapError.hidutilFailed("failed to encode UserKeyMapping")
-        }
-        return json
-    }
-
-    private static func setEntries(_ entries: [Entry]) throws {
-        try runHidutil(setJSON: "{\"UserKeyMapping\":\(try encodeEntries(entries))}")
-    }
-
-    private static func runHidutil(setJSON: String) throws {
-        _ = try runHidutil(arguments: propertyArguments + ["--set", setJSON])
-    }
-
-    /// Runs `hidutil` and returns its stdout.
+    /// Brings each keyboard to what `operation` wants, then reads back.
     ///
-    /// Both pipes are drained *before* waiting for exit. `hidutil` prints the
-    /// whole mapping table (220 KB on a Mac with many keyboards/remaps) for
-    /// `--get` and echoes it again for `--set`; a pipe holds ~64 KB, so waiting
-    /// first deadlocks — and this runs on the main thread inside
-    /// `PlumaApp.init()`, which left the app launched but with no window or menu
-    /// bar item, forever.
-    private static func runHidutil(arguments: [String]) throws -> String {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/hidutil")
-        process.arguments = arguments
-        let stdout = Pipe()
-        let stderr = Pipe()
-        process.standardOutput = stdout
-        process.standardError = stderr
-        try process.run()
-        // Bound the wait even if the HID service itself stops responding.
-        let timeout = DispatchWorkItem {
-            if process.isRunning { process.terminate() }
+    /// The read-back catches a write the system accepted and did not store. A
+    /// keyboard filter can still ignore a stored map, which this cannot see.
+    private func write(
+        _ operation: Operation, expired: () -> Bool
+    ) -> (before: [CapsKeyboard], after: [CapsKeyboard], wrote: Int) {
+        let before = store.keyboards()
+        var sent: [UInt64: CapsKeyTable] = [:]
+        var rejected: Set<UInt64> = []
+        for keyboard in before {
+            guard let table = keyboard.table else { continue }
+            let wanted = operation.table(from: table)
+            guard wanted != table, !isCapped(keyboard.id, operation) else { continue }
+            guard !expired() else { break }
+            sent[keyboard.id] = wanted
+            if !store.setTable(wanted, on: keyboard.id) { rejected.insert(keyboard.id) }
         }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 2, execute: timeout)
-        defer { timeout.cancel() }
+        guard !sent.isEmpty else { return (before, before, 0) }
 
-        let errorBox = DataBox()
-        let errorDrained = DispatchGroup()
-        errorDrained.enter()
-        DispatchQueue.global(qos: .userInitiated).async {
-            errorBox.set(stderr.fileHandleForReading.readDataToEndOfFile())
-            errorDrained.leave()
+        // A keyboard unplugged since the first read is absent here, and so is
+        // neither a success nor a failure.
+        let after = store.keyboards()
+        var wrote = 0
+        for keyboard in after {
+            guard let wanted = sent[keyboard.id] else { continue }
+            if !rejected.contains(keyboard.id), keyboard.table == wanted {
+                recordSuccess(keyboard.id)
+                wrote += 1
+            } else {
+                recordFailure(keyboard.id, operation, name: keyboard.name)
+            }
         }
-        let outData = stdout.fileHandleForReading.readDataToEndOfFile()
-        errorDrained.wait()
-        process.waitUntilExit()
-
-        guard process.terminationStatus == 0 else {
-            let message = String(data: errorBox.value, encoding: .utf8)?
-                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            throw CapsLockHIDRemapError.hidutilFailed(message.isEmpty ? "hidutil failed" : message)
-        }
-        return String(data: outData, encoding: .utf8) ?? ""
+        return (before, after, wrote)
     }
 
-    private final class DataBox: @unchecked Sendable {
-        private let lock = NSLock()
-        private var data = Data()
-        var value: Data { lock.lock(); defer { lock.unlock() }; return data }
-        func set(_ newValue: Data) { lock.lock(); data = newValue; lock.unlock() }
+    private func isCapped(_ id: UInt64, _ operation: Operation) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return failures[FailureKey(id: id, operation: operation), default: 0] >= Self.refusalLimit
+    }
+
+    /// Only *consecutive* failures count: a few lost races spread over weeks
+    /// must not switch a healthy keyboard off.
+    private func recordSuccess(_ id: UInt64) {
+        lock.lock()
+        failures[FailureKey(id: id, operation: .apply)] = nil
+        failures[FailureKey(id: id, operation: .clear)] = nil
+        lock.unlock()
+    }
+
+    private func recordFailure(_ id: UInt64, _ operation: Operation, name: String) {
+        lock.lock()
+        let count = failures[FailureKey(id: id, operation: operation), default: 0] + 1
+        failures[FailureKey(id: id, operation: operation)] = count
+        lock.unlock()
+        DebugLog.log("caps remap: \(name) did not take the write (\(count) of \(Self.refusalLimit))")
+    }
+
+    // MARK: - Bound
+
+    /// The system HID calls have no timeout of their own, and this runs on the
+    /// main thread at launch, lock and quit. Past the deadline no further
+    /// writes are issued, and while one call is still stuck new ones fail at
+    /// once instead of queueing behind it.
+    private func bounded<Value: Sendable>(
+        _ work: @escaping @Sendable (_ expired: () -> Bool) -> Value
+    ) throws -> Value {
+        lock.lock()
+        let isStalled = stalled > 0
+        lock.unlock()
+        guard !isStalled else { throw CapsLockHIDRemapError.timedOut }
+
+        let call = Call<Value>()
+        let done = DispatchSemaphore(value: 0)
+        let expired: @Sendable () -> Bool = { [lock] in
+            lock.lock()
+            defer { lock.unlock() }
+            return call.abandoned
+        }
+        queue.async { [self] in
+            if !expired() {
+                let value = work(expired)
+                lock.lock()
+                call.value = value
+                lock.unlock()
+            }
+            lock.lock()
+            if call.abandoned { stalled -= 1 }
+            lock.unlock()
+            done.signal()
+        }
+        _ = done.wait(timeout: .now() + timeout)
+
+        lock.lock()
+        defer { lock.unlock() }
+        guard let value = call.value else {
+            call.abandoned = true
+            stalled += 1
+            throw CapsLockHIDRemapError.timedOut
+        }
+        return value
     }
 }
 
 enum CapsLockHIDRemapError: Error, LocalizedError {
-    case hidutilFailed(String)
+    case timedOut
+    case refused([String])
 
     var errorDescription: String? {
         switch self {
-        case .hidutilFailed(let message):
-            message.isEmpty ? "hidutil failed to update Caps Lock mapping" : message
+        case .timedOut:
+            "The keyboard service didn't respond to the Caps Lock mapping."
+        case .refused(let keyboards):
+            "\(keyboards.joined(separator: ", ")) didn't accept the Caps Lock mapping. "
+                + "Check that pluma is allowed under Input Monitoring in System Settings."
         }
     }
 }
